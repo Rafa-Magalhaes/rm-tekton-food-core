@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -24,11 +25,9 @@ public class UserService {
     public User register(String rawName, String rawEmail, String rawPassword) {
         String sanitizedName = sanitizeRequiredText(rawName, "O nome é obrigatório");
         String normalizedEmail = normalizeEmail(rawEmail);
-        if (rawPassword == null || rawPassword.isBlank()) {
-            throw new IllegalArgumentException("A senha é obrigatória");
-        }
+        validateRawPassword(rawPassword);
 
-        if (userRepository.existsByEmail(normalizedEmail)) {
+        if (userRepository.existsByEmailAndActiveTrue(normalizedEmail)) {
             throw new ConflictException(EMAIL_CONFLICT_MESSAGE);
         }
 
@@ -49,6 +48,36 @@ public class UserService {
         }
     }
 
+    public AdminBootstrapResult ensureAdminExists(String rawName, String rawEmail, String rawPassword) {
+        String sanitizedName = sanitizeRequiredText(rawName, "O nome do administrador é obrigatório");
+        String normalizedEmail = normalizeEmail(rawEmail);
+        validateRawPassword(rawPassword);
+
+        Optional<User> existingActiveUser = userRepository.findByEmailAndActiveTrue(normalizedEmail);
+        if (existingActiveUser.isPresent()) {
+            return classifyExistingAccount(existingActiveUser.get());
+        }
+
+        String passwordHash = passwordHashingService.encode(rawPassword);
+
+        User adminUser = User.builder()
+                .name(sanitizedName)
+                .email(normalizedEmail)
+                .passwordHash(passwordHash)
+                .role(UserRole.ADMIN)
+                .active(true)
+                .build();
+
+        try {
+            userRepository.saveAndFlush(adminUser);
+            return AdminBootstrapResult.CREATED;
+        } catch (DataIntegrityViolationException ex) {
+            return userRepository.findByEmailAndActiveTrue(normalizedEmail)
+                    .map(this::classifyExistingAccount)
+                    .orElse(AdminBootstrapResult.SKIPPED_NON_ADMIN_CONFLICT);
+        }
+    }
+
     @Transactional(readOnly = true)
     public User findActiveById(UUID userId) {
         if (userId == null) {
@@ -63,6 +92,18 @@ public class UserService {
         User activeUser = findActiveById(userId);
         activeUser.deactivate();
         userRepository.save(activeUser);
+    }
+
+    private AdminBootstrapResult classifyExistingAccount(User existingUser) {
+        return existingUser.getRole() == UserRole.ADMIN
+                ? AdminBootstrapResult.ALREADY_EXISTS
+                : AdminBootstrapResult.SKIPPED_NON_ADMIN_CONFLICT;
+    }
+
+    private void validateRawPassword(String rawPassword) {
+        if (rawPassword == null || rawPassword.isBlank()) {
+            throw new IllegalArgumentException("A senha é obrigatória");
+        }
     }
 
     private String sanitizeRequiredText(String value, String errorMessage) {

@@ -43,7 +43,7 @@ class UserServiceTest {
         @Test
         @DisplayName("Deve normalizar e-mail, higienizar nome, gerar hash Argon2id e cadastrar usuário ativo com ROLE_USER")
         void shouldRegisterUserWithNormalizedInputsAndArgon2Hash() {
-            when(userRepository.existsByEmail("rafael@rmtekton.com")).thenReturn(false);
+            when(userRepository.existsByEmailAndActiveTrue("rafael@rmtekton.com")).thenReturn(false);
             when(passwordHashingService.encode("SenhaForte123")).thenReturn("$argon2id$hash-seguro");
             when(userRepository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -59,6 +59,49 @@ class UserServiceTest {
             assertThat(persisted.getRole()).isEqualTo(UserRole.USER);
             assertThat(persisted.isActive()).isTrue();
             assertThat(saved).isSameAs(persisted);
+        }
+
+        @Test
+        @DisplayName("Deve provisionar administrador inicial quando não houver conta ativa para o e-mail")
+        void shouldCreateBootstrapAdminWhenNoActiveAccountExists() {
+            when(userRepository.findByEmailAndActiveTrue("admin@rmtekton.com")).thenReturn(Optional.empty());
+            when(passwordHashingService.encode("AdminSenha2026")).thenReturn("$argon2id$admin-hash");
+            when(userRepository.saveAndFlush(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+            AdminBootstrapResult result = userService.ensureAdminExists(
+                    "  Admin Principal  ",
+                    "  ADMIN@RMTEKTON.COM ",
+                    "AdminSenha2026"
+            );
+
+            assertThat(result).isEqualTo(AdminBootstrapResult.CREATED);
+            ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+            verify(userRepository).saveAndFlush(userCaptor.capture());
+            assertThat(userCaptor.getValue().getName()).isEqualTo("Admin Principal");
+            assertThat(userCaptor.getValue().getEmail()).isEqualTo("admin@rmtekton.com");
+            assertThat(userCaptor.getValue().getRole()).isEqualTo(UserRole.ADMIN);
+            assertThat(userCaptor.getValue().isActive()).isTrue();
+        }
+
+        @Test
+        @DisplayName("Deve retornar ALREADY_EXISTS sem gastar CPU de Argon2id quando ADMIN ativo já existir")
+        void shouldReturnAlreadyExistsWithoutHashingWhenAdminAlreadyExists() {
+            User existingAdmin = User.builder()
+                    .id(UUID.randomUUID())
+                    .name("Admin")
+                    .email("admin@rmtekton.com")
+                    .passwordHash("$argon2id$existing")
+                    .role(UserRole.ADMIN)
+                    .active(true)
+                    .build();
+
+            when(userRepository.findByEmailAndActiveTrue("admin@rmtekton.com")).thenReturn(Optional.of(existingAdmin));
+
+            AdminBootstrapResult result = userService.ensureAdminExists("Admin", "admin@rmtekton.com", "AdminSenha2026");
+
+            assertThat(result).isEqualTo(AdminBootstrapResult.ALREADY_EXISTS);
+            verify(passwordHashingService, never()).encode(anyString());
+            verify(userRepository, never()).saveAndFlush(any());
         }
 
         @Test
@@ -110,9 +153,9 @@ class UserServiceTest {
     class BlackSwanScenarios {
 
         @Test
-        @DisplayName("Deve lançar ConflictException sem gastar CPU de Argon2id quando e-mail já existir")
-        void shouldThrowConflictWithoutHashingWhenEmailAlreadyExists() {
-            when(userRepository.existsByEmail("duplicado@rmtekton.com")).thenReturn(true);
+        @DisplayName("Deve lançar ConflictException sem gastar CPU de Argon2id quando e-mail ativo já existir")
+        void shouldThrowConflictWithoutHashingWhenActiveEmailAlreadyExists() {
+            when(userRepository.existsByEmailAndActiveTrue("duplicado@rmtekton.com")).thenReturn(true);
 
             assertThatThrownBy(() -> userService.register("Rafael", "DUPLICADO@RMTEKTON.COM", "SenhaForte123"))
                     .isInstanceOf(ConflictException.class)
@@ -125,14 +168,60 @@ class UserServiceTest {
         @Test
         @DisplayName("Deve traduzir DataIntegrityViolationException de condição de corrida em ConflictException (409)")
         void shouldTranslateRaceConditionConstraintViolationIntoConflictException() {
-            when(userRepository.existsByEmail("corrida@rmtekton.com")).thenReturn(false);
+            when(userRepository.existsByEmailAndActiveTrue("corrida@rmtekton.com")).thenReturn(false);
             when(passwordHashingService.encode("SenhaForte123")).thenReturn("$argon2id$hash");
             when(userRepository.saveAndFlush(any(User.class)))
-                    .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint uk_users_email"));
+                    .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint uk_users_email_active"));
 
             assertThatThrownBy(() -> userService.register("Rafael", "corrida@rmtekton.com", "SenhaForte123"))
                     .isInstanceOf(ConflictException.class)
                     .hasMessage("Já existe uma conta cadastrada com este e-mail");
+        }
+
+        @Test
+        @DisplayName("Nunca deve promover silenciosamente uma conta USER ativa existente durante o bootstrap de ADMIN")
+        void shouldNeverEscalateExistingActiveNonAdminUserDuringBootstrap() {
+            User regularUser = User.builder()
+                    .id(UUID.randomUUID())
+                    .name("Operador")
+                    .email("admin@rmtekton.com")
+                    .passwordHash("$argon2id$user-hash")
+                    .role(UserRole.USER)
+                    .active(true)
+                    .build();
+
+            when(userRepository.findByEmailAndActiveTrue("admin@rmtekton.com")).thenReturn(Optional.of(regularUser));
+
+            AdminBootstrapResult result = userService.ensureAdminExists("Admin", "admin@rmtekton.com", "AdminSenha2026");
+
+            assertThat(result).isEqualTo(AdminBootstrapResult.SKIPPED_NON_ADMIN_CONFLICT);
+            assertThat(regularUser.getRole()).isEqualTo(UserRole.USER);
+            verify(passwordHashingService, never()).encode(anyString());
+            verify(userRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("Deve tratar colisão de bootstrap entre múltiplas réplicas simultâneas retornando ALREADY_EXISTS ou conflito")
+        void shouldHandleMultiReplicaRaceConditionDuringAdminBootstrap() {
+            User winnerAdmin = User.builder()
+                    .id(UUID.randomUUID())
+                    .name("Admin")
+                    .email("admin@rmtekton.com")
+                    .passwordHash("$argon2id$winner")
+                    .role(UserRole.ADMIN)
+                    .active(true)
+                    .build();
+
+            when(userRepository.findByEmailAndActiveTrue("admin@rmtekton.com"))
+                    .thenReturn(Optional.empty())
+                    .thenReturn(Optional.of(winnerAdmin));
+            when(passwordHashingService.encode("AdminSenha2026")).thenReturn("$argon2id$loser");
+            when(userRepository.saveAndFlush(any(User.class)))
+                    .thenThrow(new DataIntegrityViolationException("duplicate key uk_users_email_active"));
+
+            AdminBootstrapResult result = userService.ensureAdminExists("Admin", "admin@rmtekton.com", "AdminSenha2026");
+
+            assertThat(result).isEqualTo(AdminBootstrapResult.ALREADY_EXISTS);
         }
 
         @Test
@@ -144,8 +233,11 @@ class UserServiceTest {
                     .isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> userService.register("Rafael", "a@b.com", "   "))
                     .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> userService.ensureAdminExists(null, "admin@b.com", "Senha1234"))
+                    .isInstanceOf(IllegalArgumentException.class);
 
-            verify(userRepository, never()).existsByEmail(anyString());
+            verify(userRepository, never()).existsByEmailAndActiveTrue(anyString());
+            verify(userRepository, never()).findByEmailAndActiveTrue(anyString());
             verify(passwordHashingService, never()).encode(anyString());
         }
 

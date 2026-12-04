@@ -7,7 +7,7 @@ import java.util.UUID;
 
 public interface UserRepository extends JpaRepository<User, UUID> {
 
-    boolean existsByEmail(String email);
+    boolean existsByEmailAndActiveTrue(String email);
 
     Optional<User> findByEmailAndActiveTrue(String email);
 
