@@ -2,16 +2,18 @@ package com.rmtekton.foodcore.api.exception;
 
 import com.rmtekton.foodcore.domain.exception.BusinessRuleException;
 import com.rmtekton.foodcore.domain.exception.ConflictException;
+import com.rmtekton.foodcore.domain.exception.InvalidCredentialsException;
 import com.rmtekton.foodcore.domain.exception.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import com.rmtekton.foodcore.domain.exception.InvalidCredentialsException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -24,12 +26,13 @@ public class GlobalExceptionHandler {
     private static final String DEFAULT_NOT_FOUND_MESSAGE = "O recurso solicitado não foi encontrado";
     private static final String DEFAULT_CONFLICT_MESSAGE = "Ocorreu um conflito de dados";
     private static final String DEFAULT_BUSINESS_RULE_MESSAGE = "Uma regra de negócio foi violada";
+    private static final String DEFAULT_INVALID_CREDENTIALS_MESSAGE = "E-mail ou senha inválidos";
+    private static final String DEFAULT_ACCESS_DENIED_MESSAGE = "Acesso negado. Você não tem permissão para realizar esta operação.";
     private static final String DEFAULT_FIELD_ERROR_MESSAGE = "Valor inválido";
     private static final String DEFAULT_GLOBAL_ERROR_MESSAGE = "Corpo da requisição inválido";
     private static final String UNKNOWN_FIELD = "desconhecido";
     private static final String GLOBAL_REQUEST_FIELD = "requisicao";
     private static final String UNKNOWN_PATH = "N/A";
-    private static final String DEFAULT_INVALID_CREDENTIALS_MESSAGE = "E-mail ou senha inválidos";
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponseDTO> handleResourceNotFound(
@@ -63,6 +66,19 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.UNAUTHORIZED, "Não autorizado", safeMessage, request, null);
     }
 
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ErrorResponseDTO> handleAccessDenied(
+            AccessDeniedException ex,
+            HttpServletRequest request) {
+        return buildResponse(
+                HttpStatus.FORBIDDEN,
+                "Acesso negado",
+                DEFAULT_ACCESS_DENIED_MESSAGE,
+                request,
+                null
+        );
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponseDTO> handleValidationErrors(
             MethodArgumentNotValidException ex,
@@ -86,6 +102,19 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 "Requisição malformada",
                 "O corpo da requisição está inválido ou contém tipos de dados incompatíveis",
+                request,
+                null
+        );
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponseDTO> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request) {
+        return buildResponse(
+                HttpStatus.BAD_REQUEST,
+                "Parâmetro inválido",
+                "Um ou mais parâmetros informados na URL possuem formato inválido",
                 request,
                 null
         );
