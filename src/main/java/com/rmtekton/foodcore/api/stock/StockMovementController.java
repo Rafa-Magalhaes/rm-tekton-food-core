@@ -27,14 +27,14 @@ import java.util.UUID;
 @RequestMapping("/api/v1/stock-pools/{poolId}/items/{itemId}/movements")
 @RequiredArgsConstructor
 @PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "Movimentações de Estoque (Ledger)", description = "Registro auditável com lock pessimista e extrato imutável de movimentações (exclusivo ADMIN)")
+@Tag(name = "Movimentações de Estoque (Ledger)", description = "Registro auditável com lock pessimista, suporte a embalagens e extrato imutável (exclusivo ADMIN)")
 public class StockMovementController {
 
     private final StockMovementService stockMovementService;
     private final StockConverter stockConverter;
 
     @PostMapping
-    @Operation(summary = "Registrar movimentação de estoque", description = "Aplica entrada, saída por venda, perda ou ajuste de inventário sob lock pessimista (permite saldo negativo conforme ADR-003).")
+    @Operation(summary = "Registrar movimentação de estoque", description = "Aplica entrada direta ou por embalagens (RESTOCK), saída por venda, perda ou ajuste de inventário sob lock pessimista (ADR-003).")
     public ResponseEntity<StockMovementResponseDTO> register(
             @PathVariable UUID poolId,
             @PathVariable UUID itemId,
@@ -49,6 +49,8 @@ public class StockMovementController {
                 authentication.getUserId(),
                 movementType,
                 request.getQuantity(),
+                request.getPackageCount(),
+                request.getOverridePackageQuantity(),
                 request.getReason()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(stockConverter.toMovementResponse(movement));

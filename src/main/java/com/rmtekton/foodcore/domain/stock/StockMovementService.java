@@ -22,6 +22,7 @@ public class StockMovementService {
     private static final String STORE_NOT_FOUND_MESSAGE = "Loja não encontrada";
     private static final String USER_NOT_FOUND_MESSAGE = "Usuário responsável pela movimentação não encontrado";
     private static final BigDecimal MAX_MAGNITUDE = new BigDecimal("999999999.999");
+    private static final int MAX_REASON_LENGTH = 255;
 
     private final StockItemRepository stockItemRepository;
     private final StockMovementRepository stockMovementRepository;
@@ -38,6 +39,31 @@ public class StockMovementService {
             BigDecimal rawQuantity,
             String rawReason
     ) {
+        return registerMovement(
+                stockPoolId,
+                stockItemId,
+                storeId,
+                performedByUserId,
+                movementType,
+                rawQuantity,
+                null,
+                null,
+                rawReason
+        );
+    }
+
+    @Transactional
+    public StockMovement registerMovement(
+            UUID stockPoolId,
+            UUID stockItemId,
+            UUID storeId,
+            UUID performedByUserId,
+            StockMovementType movementType,
+            BigDecimal rawQuantity,
+            Integer packageCount,
+            BigDecimal overridePackageQuantity,
+            String rawReason
+    ) {
         if (stockPoolId == null || stockItemId == null) {
             throw new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE);
         }
@@ -45,7 +71,16 @@ public class StockMovementService {
             throw new IllegalArgumentException("O tipo de movimentação é obrigatório");
         }
         String sanitizedReason = sanitizeRequiredReason(rawReason);
-        BigDecimal signedDelta = resolveSignedDelta(movementType, rawQuantity);
+
+        boolean packagingMode = (packageCount != null || overridePackageQuantity != null);
+        BigDecimal precomputedDirectDelta = null;
+        BigDecimal validatedOverridePkgQty = null;
+
+        if (packagingMode) {
+            validatedOverridePkgQty = validatePackagingInputs(movementType, rawQuantity, packageCount, overridePackageQuantity);
+        } else {
+            precomputedDirectDelta = resolveSignedDelta(movementType, rawQuantity);
+        }
 
         if (performedByUserId == null || userRepository.findByIdAndActiveTrue(performedByUserId).isEmpty()) {
             throw new ResourceNotFoundException(USER_NOT_FOUND_MESSAGE);
@@ -56,6 +91,40 @@ public class StockMovementService {
         StockItem lockedItem = stockItemRepository
                 .findByIdAndStockPoolIdAndActiveTrueForUpdate(stockItemId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE));
+
+        BigDecimal signedDelta;
+        String finalReason = sanitizedReason;
+
+        if (packagingMode) {
+            BigDecimal effectivePackageQty = validatedOverridePkgQty != null
+                    ? validatedOverridePkgQty
+                    : lockedItem.getPackageQuantity();
+
+            if (effectivePackageQty == null) {
+                throw new BusinessRuleException(
+                        "Este insumo não possui medida de embalagem padrão cadastrada. Informe a quantidade direta ou a medida da embalagem nesta entrada."
+                );
+            }
+
+            BigDecimal scaledPackageQty = effectivePackageQty.setScale(3, RoundingMode.UNNECESSARY);
+            BigDecimal computedRestockQty = scaledPackageQty
+                    .multiply(BigDecimal.valueOf(packageCount))
+                    .setScale(3, RoundingMode.UNNECESSARY);
+
+            if (computedRestockQty.compareTo(MAX_MAGNITUDE) > 0) {
+                throw new BusinessRuleException("A quantidade calculada pelas embalagens excede o limite suportado");
+            }
+
+            signedDelta = computedRestockQty;
+            finalReason = appendPackagingAuditSuffix(
+                    sanitizedReason,
+                    packageCount,
+                    scaledPackageQty,
+                    lockedItem.getUnitOfMeasure()
+            );
+        } else {
+            signedDelta = precomputedDirectDelta;
+        }
 
         BigDecimal balanceBefore = lockedItem.getCurrentQuantity().setScale(3, RoundingMode.UNNECESSARY);
         BigDecimal balanceAfter = balanceBefore.add(signedDelta).setScale(3, RoundingMode.UNNECESSARY);
@@ -78,7 +147,7 @@ public class StockMovementService {
                 .quantityDelta(signedDelta)
                 .balanceBefore(balanceBefore)
                 .balanceAfter(balanceAfter)
-                .reason(sanitizedReason)
+                .reason(finalReason)
                 .build();
 
         return stockMovementRepository.save(movement);
@@ -99,7 +168,7 @@ public class StockMovementService {
                 .orElseThrow(() -> new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE));
 
         return registerMovement(
-                activeStore.getStockPool().getId(),
+                activeStore.getStockPoolId(),
                 stockItemId,
                 activeStore.getId(),
                 performedByUserId,
@@ -120,6 +189,50 @@ public class StockMovementService {
         return stockMovementRepository.findAllByStockItemIdAndStockPoolIdOrderByCreatedAtDesc(stockItemId, stockPoolId);
     }
 
+    private BigDecimal validatePackagingInputs(
+            StockMovementType movementType,
+            BigDecimal rawQuantity,
+            Integer packageCount,
+            BigDecimal overridePackageQuantity
+    ) {
+        if (movementType != StockMovementType.RESTOCK) {
+            throw new BusinessRuleException("O lançamento por embalagens é permitido apenas em movimentações de reposição (RESTOCK)");
+        }
+        if (rawQuantity != null) {
+            throw new BusinessRuleException("Informe ou a quantidade direta ou a quantidade de embalagens, nunca ambos simultaneamente");
+        }
+        if (packageCount == null || packageCount < 1) {
+            throw new BusinessRuleException("A quantidade de embalagens deve ser um número inteiro maior ou igual a 1");
+        }
+        if (overridePackageQuantity == null) {
+            return null;
+        }
+        if (overridePackageQuantity.stripTrailingZeros().scale() > 3) {
+            throw new BusinessRuleException("A medida da embalagem aceita no máximo 3 casas decimais");
+        }
+        if (overridePackageQuantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("A medida da embalagem deve ser maior que zero");
+        }
+        if (overridePackageQuantity.compareTo(MAX_MAGNITUDE) > 0) {
+            throw new BusinessRuleException("A medida da embalagem excede o limite suportado");
+        }
+        return overridePackageQuantity.setScale(3, RoundingMode.UNNECESSARY);
+    }
+
+    private String appendPackagingAuditSuffix(
+            String baseReason,
+            Integer packageCount,
+            BigDecimal packageQty,
+            StockUnitOfMeasure unit
+    ) {
+        String suffix = " (" + packageCount + "x " + packageQty.toPlainString() + " " + unit.name() + ")";
+        if (baseReason.length() + suffix.length() <= MAX_REASON_LENGTH) {
+            return baseReason + suffix;
+        }
+        int allowedBaseLength = Math.max(0, MAX_REASON_LENGTH - suffix.length());
+        return baseReason.substring(0, allowedBaseLength).trim() + suffix;
+    }
+
     private UUID validateStoreAssociation(UUID stockPoolId, UUID storeId, StockMovementType movementType) {
         if (movementType == StockMovementType.SALE_DEDUCTION && storeId == null) {
             throw new BusinessRuleException("A loja é obrigatória para movimentações de baixa por venda");
@@ -130,7 +243,7 @@ public class StockMovementService {
         Store activeStore = storeRepository.findByIdAndActiveTrue(storeId)
                 .orElseThrow(() -> new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE));
 
-        if (!activeStore.getStockPool().getId().equals(stockPoolId)) {
+        if (!activeStore.getStockPoolId().equals(stockPoolId)) {
             throw new BusinessRuleException("A loja informada não pertence ao centro de estoque deste insumo");
         }
         return activeStore.getId();

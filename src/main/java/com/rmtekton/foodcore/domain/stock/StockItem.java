@@ -34,6 +34,7 @@ import java.util.UUID;
 public class StockItem {
 
     private static final BigDecimal ZERO_QUANTITY = BigDecimal.ZERO.setScale(3, RoundingMode.UNNECESSARY);
+    private static final BigDecimal DEFAULT_ALERT_STEP = BigDecimal.ONE.setScale(3, RoundingMode.UNNECESSARY);
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -65,6 +66,9 @@ public class StockItem {
     @Column(name = "minimum_quantity", nullable = false, precision = 12, scale = 3)
     private BigDecimal minimumQuantity = ZERO_QUANTITY;
 
+    @Column(name = "package_quantity", precision = 12, scale = 3)
+    private BigDecimal packageQuantity;
+
     @Builder.Default
     @Column(name = "active", nullable = false)
     private boolean active = true;
@@ -94,10 +98,21 @@ public class StockItem {
     }
 
     public void updateDetails(String name, String sku, StockUnitOfMeasure unitOfMeasure, BigDecimal minimumQuantity) {
+        updateDetails(name, sku, unitOfMeasure, minimumQuantity, this.packageQuantity);
+    }
+
+    public void updateDetails(
+            String name,
+            String sku,
+            StockUnitOfMeasure unitOfMeasure,
+            BigDecimal minimumQuantity,
+            BigDecimal packageQuantity
+    ) {
         this.name = name;
         this.sku = sku;
         this.unitOfMeasure = unitOfMeasure;
         this.minimumQuantity = minimumQuantity;
+        this.packageQuantity = packageQuantity;
     }
 
     public void applyBalance(BigDecimal newBalance) {
@@ -106,6 +121,14 @@ public class StockItem {
 
     public boolean isBelowMinimum() {
         return this.currentQuantity.compareTo(this.minimumQuantity) < 0;
+    }
+
+    public BigDecimal resolveAlertStep() {
+        return this.packageQuantity != null ? this.packageQuantity : DEFAULT_ALERT_STEP;
+    }
+
+    public StockHealthStatus getHealthStatus() {
+        return StockHealthStatus.evaluate(this.currentQuantity, this.minimumQuantity, resolveAlertStep());
     }
 
     public void deactivate() {
