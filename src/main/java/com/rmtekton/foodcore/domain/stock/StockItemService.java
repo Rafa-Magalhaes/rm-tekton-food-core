@@ -1,5 +1,7 @@
 package com.rmtekton.foodcore.domain.stock;
 
+import com.rmtekton.foodcore.domain.catalog.ProductBaseItemRepository;
+import com.rmtekton.foodcore.domain.catalog.ProductRecipeItemRepository;
 import com.rmtekton.foodcore.domain.exception.BusinessRuleException;
 import com.rmtekton.foodcore.domain.exception.ConflictException;
 import com.rmtekton.foodcore.domain.exception.ResourceNotFoundException;
@@ -26,6 +28,8 @@ public class StockItemService {
 
     private final StockItemRepository stockItemRepository;
     private final StockPoolRepository stockPoolRepository;
+    private final ProductBaseItemRepository productBaseItemRepository;
+    private final ProductRecipeItemRepository productRecipeItemRepository;
 
     @Transactional
     public StockItem create(
@@ -34,6 +38,18 @@ public class StockItemService {
             String rawSku,
             StockUnitOfMeasure unitOfMeasure,
             BigDecimal rawMinimumQuantity
+    ) {
+        return create(stockPoolId, rawName, rawSku, unitOfMeasure, rawMinimumQuantity, null);
+    }
+
+    @Transactional
+    public StockItem create(
+            UUID stockPoolId,
+            String rawName,
+            String rawSku,
+            StockUnitOfMeasure unitOfMeasure,
+            BigDecimal rawMinimumQuantity,
+            BigDecimal rawPackageQuantity
     ) {
         if (stockPoolId == null) {
             throw new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE);
@@ -44,6 +60,7 @@ public class StockItemService {
             throw new IllegalArgumentException("A unidade de medida é obrigatória");
         }
         BigDecimal minimumQuantity = normalizeMinimumQuantity(rawMinimumQuantity);
+        BigDecimal packageQuantity = normalizeOptionalPackageQuantity(rawPackageQuantity);
 
         StockPool activePool = stockPoolRepository.findByIdAndActiveTrueForUpdate(stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE));
@@ -59,6 +76,7 @@ public class StockItemService {
                 .unitOfMeasure(unitOfMeasure)
                 .currentQuantity(ZERO_SCALED)
                 .minimumQuantity(minimumQuantity)
+                .packageQuantity(packageQuantity)
                 .active(true)
                 .build();
 
@@ -93,6 +111,19 @@ public class StockItemService {
             StockUnitOfMeasure unitOfMeasure,
             BigDecimal rawMinimumQuantity
     ) {
+        return update(stockPoolId, itemId, rawName, rawSku, unitOfMeasure, rawMinimumQuantity, null);
+    }
+
+    @Transactional
+    public StockItem update(
+            UUID stockPoolId,
+            UUID itemId,
+            String rawName,
+            String rawSku,
+            StockUnitOfMeasure unitOfMeasure,
+            BigDecimal rawMinimumQuantity,
+            BigDecimal rawPackageQuantity
+    ) {
         if (stockPoolId == null || itemId == null) {
             throw new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE);
         }
@@ -102,6 +133,7 @@ public class StockItemService {
             throw new IllegalArgumentException("A unidade de medida é obrigatória");
         }
         BigDecimal minimumQuantity = normalizeMinimumQuantity(rawMinimumQuantity);
+        BigDecimal packageQuantity = normalizeOptionalPackageQuantity(rawPackageQuantity);
 
         StockItem lockedItem = stockItemRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(itemId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE));
@@ -110,7 +142,8 @@ public class StockItemService {
             throw new ConflictException(SKU_CONFLICT_MESSAGE);
         }
 
-        lockedItem.updateDetails(sanitizedName, normalizedSku, unitOfMeasure, minimumQuantity);
+        // Alterar a medida da embalagem padrão (packageQuantity) nunca modifica o saldo atual já existente em estoque
+        lockedItem.updateDetails(sanitizedName, normalizedSku, unitOfMeasure, minimumQuantity, packageQuantity);
 
         try {
             return stockItemRepository.saveAndFlush(lockedItem);
@@ -126,6 +159,15 @@ public class StockItemService {
         }
         StockItem lockedItem = stockItemRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(itemId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE));
+
+        if (productBaseItemRepository.existsActiveBaseUsingStockItem(lockedItem.getId())) {
+            throw new BusinessRuleException("Não é possível desativar este insumo pois ele está vinculado a uma base estrutural ativa");
+        }
+
+        if (productRecipeItemRepository.existsActiveProductUsingStockItem(lockedItem.getId())) {
+            throw new BusinessRuleException("Não é possível desativar este insumo pois ele está vinculado à ficha técnica de produtos ativos");
+        }
+
         lockedItem.deactivate();
         stockItemRepository.save(lockedItem);
     }
@@ -164,5 +206,21 @@ public class StockItemService {
             throw new BusinessRuleException("A quantidade mínima excede o limite suportado");
         }
         return rawMinimumQuantity.setScale(3, RoundingMode.UNNECESSARY);
+    }
+
+    private BigDecimal normalizeOptionalPackageQuantity(BigDecimal rawPackageQuantity) {
+        if (rawPackageQuantity == null) {
+            return null;
+        }
+        if (rawPackageQuantity.stripTrailingZeros().scale() > 3) {
+            throw new BusinessRuleException("A medida da embalagem aceita no máximo 3 casas decimais");
+        }
+        if (rawPackageQuantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("A medida da embalagem deve ser maior que zero");
+        }
+        if (rawPackageQuantity.compareTo(MAX_QUANTITY) > 0) {
+            throw new BusinessRuleException("A medida da embalagem excede o limite suportado");
+        }
+        return rawPackageQuantity.setScale(3, RoundingMode.UNNECESSARY);
     }
 }

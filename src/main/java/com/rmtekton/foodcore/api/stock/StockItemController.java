@@ -28,15 +28,15 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/stock-pools/{poolId}/items")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "Insumos do Estoque", description = "Cadastro e consulta de saldos de insumos por centro de estoque (exclusivo ADMIN)")
+@Tag(name = "Insumos do Estoque", description = "Cadastro (exclusivo ADMIN) e consulta de saldos e saúde de insumos (ADMIN e USER)")
 public class StockItemController {
 
     private final StockItemService stockItemService;
     private final StockConverter stockConverter;
 
     @PostMapping
-    @Operation(summary = "Cadastrar insumo no StockPool", description = "Cria um insumo com saldo inicial 0.000 dentro do centro de estoque informado.")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Cadastrar insumo no StockPool", description = "Cria um insumo com saldo inicial 0.000 e medida de embalagem padrão opcional (exclusivo ADMIN).")
     public ResponseEntity<StockItemResponseDTO> create(
             @PathVariable UUID poolId,
             @Valid @RequestBody CreateStockItemRequestDTO request
@@ -47,13 +47,15 @@ public class StockItemController {
                 request.getName(),
                 request.getSku(),
                 unit,
-                request.getMinimumQuantity()
+                request.getMinimumQuantity(),
+                request.getPackageQuantity()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(stockConverter.toItemResponse(created));
     }
 
     @GetMapping
-    @Operation(summary = "Listar insumos ativos do StockPool", description = "Lista insumos ativos com saldo atual, mínimo e sinalização belowMinimum.")
+    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @Operation(summary = "Listar insumos ativos do StockPool", description = "Lista insumos ativos com saldo atual, mínimo, embalagem padrão e status de saúde (ADMIN e USER).")
     public ResponseEntity<List<StockItemResponseDTO>> listByPool(@PathVariable UUID poolId) {
         List<StockItemResponseDTO> response = stockItemService.findAllActiveByPool(poolId).stream()
                 .map(stockConverter::toItemResponse)
@@ -62,14 +64,16 @@ public class StockItemController {
     }
 
     @GetMapping("/{itemId}")
-    @Operation(summary = "Consultar insumo por ID no StockPool", description = "Retorna saldo e configuração de um insumo ativo pertencente ao StockPool.")
+    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @Operation(summary = "Consultar insumo por ID no StockPool", description = "Retorna saldo, embalagem padrão e saúde de um insumo ativo pertencente ao StockPool (ADMIN e USER).")
     public ResponseEntity<StockItemResponseDTO> getById(@PathVariable UUID poolId, @PathVariable UUID itemId) {
         StockItem item = stockItemService.findActiveByIdAndPool(poolId, itemId);
         return ResponseEntity.ok(stockConverter.toItemResponse(item));
     }
 
     @PatchMapping("/{itemId}")
-    @Operation(summary = "Atualizar dados cadastrais do insumo", description = "Atualiza nome, SKU, unidade e mínimo sem alterar o saldo atual.")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Atualizar dados cadastrais do insumo", description = "Atualiza nome, SKU, unidade, mínimo e medida da embalagem padrão sem alterar o saldo atual (exclusivo ADMIN).")
     public ResponseEntity<StockItemResponseDTO> update(
             @PathVariable UUID poolId,
             @PathVariable UUID itemId,
@@ -82,13 +86,15 @@ public class StockItemController {
                 request.getName(),
                 request.getSku(),
                 unit,
-                request.getMinimumQuantity()
+                request.getMinimumQuantity(),
+                request.getPackageQuantity()
         );
         return ResponseEntity.ok(stockConverter.toItemResponse(updated));
     }
 
     @DeleteMapping("/{itemId}")
-    @Operation(summary = "Desativar insumo", description = "Executa Soft Delete no insumo preservando o extrato histórico.")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Desativar insumo", description = "Executa Soft Delete no insumo caso não esteja vinculado a bases ou receitas ativas (exclusivo ADMIN).")
     public ResponseEntity<Void> deactivate(@PathVariable UUID poolId, @PathVariable UUID itemId) {
         stockItemService.deactivate(poolId, itemId);
         return ResponseEntity.noContent().build();

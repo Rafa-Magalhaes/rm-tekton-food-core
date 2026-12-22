@@ -27,14 +27,14 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/stock-pools")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "Centros de Estoque (StockPools)", description = "Gestão administrativa de centros físicos de estoque compartilhado ou isolado")
+@Tag(name = "Centros de Estoque (StockPools)", description = "Gestão de centros físicos de estoque compartilhado ou isolado (leitura ADMIN/USER; escrita exclusivo ADMIN)")
 public class StockPoolController {
 
     private final StockPoolService stockPoolService;
     private final StockConverter stockConverter;
 
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Criar centro de estoque", description = "Cadastra um novo StockPool ativo (exclusivo ADMIN).")
     public ResponseEntity<StockPoolResponseDTO> create(@Valid @RequestBody CreateStockPoolRequestDTO request) {
         StockPool created = stockPoolService.create(request.getName(), request.getDescription());
@@ -42,7 +42,8 @@ public class StockPoolController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar centros de estoque ativos", description = "Retorna todos os StockPools ativos ordenados por nome (exclusivo ADMIN).")
+    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @Operation(summary = "Listar centros de estoque ativos", description = "Retorna todos os StockPools ativos ordenados por nome (ADMIN e USER).")
     public ResponseEntity<List<StockPoolResponseDTO>> listAll() {
         List<StockPoolResponseDTO> response = stockPoolService.findAllActive().stream()
                 .map(stockConverter::toPoolResponse)
@@ -51,13 +52,15 @@ public class StockPoolController {
     }
 
     @GetMapping("/{poolId}")
-    @Operation(summary = "Consultar centro de estoque por ID", description = "Retorna os detalhes de um StockPool ativo (exclusivo ADMIN).")
+    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @Operation(summary = "Consultar centro de estoque por ID", description = "Retorna os detalhes de um StockPool ativo (ADMIN e USER).")
     public ResponseEntity<StockPoolResponseDTO> getById(@PathVariable UUID poolId) {
         StockPool pool = stockPoolService.findActiveById(poolId);
         return ResponseEntity.ok(stockConverter.toPoolResponse(pool));
     }
 
     @PatchMapping("/{poolId}")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Atualizar centro de estoque", description = "Atualiza nome e descrição de um StockPool ativo (exclusivo ADMIN).")
     public ResponseEntity<StockPoolResponseDTO> update(
             @PathVariable UUID poolId,
@@ -68,6 +71,7 @@ public class StockPoolController {
     }
 
     @DeleteMapping("/{poolId}")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Desativar centro de estoque", description = "Executa Soft Delete em um StockPool sem lojas ou insumos ativos vinculados (exclusivo ADMIN).")
     public ResponseEntity<Void> deactivate(@PathVariable UUID poolId) {
         stockPoolService.deactivate(poolId);

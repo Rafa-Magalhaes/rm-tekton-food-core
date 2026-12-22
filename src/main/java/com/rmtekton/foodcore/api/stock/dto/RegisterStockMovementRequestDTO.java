@@ -1,9 +1,12 @@
 package com.rmtekton.foodcore.api.stock.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -27,10 +30,18 @@ public class RegisterStockMovementRequestDTO {
     @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
     private String movementType;
 
-    @Schema(description = "Quantidade da movimentação (até 3 casas decimais; positiva para RESTOCK/SALE_DEDUCTION/WASTE_OR_LOSS; positiva ou negativa em INVENTORY_ADJUSTMENT)", example = "10.000")
-    @NotNull(message = "A quantidade da movimentação é obrigatória")
+    @Schema(description = "Quantidade direta na unidade base (obrigatória quando packageCount não for informado)", example = "10.000")
     @Digits(integer = 9, fraction = 3, message = "A quantidade aceita até 9 dígitos inteiros e 3 casas decimais")
     private BigDecimal quantity;
+
+    @Schema(description = "Quantidade inteira de embalagens (exclusivo de RESTOCK; mutuamente exclusivo com quantity)", example = "10")
+    @Min(value = 1, message = "A quantidade de embalagens deve ser maior ou igual a 1")
+    private Integer packageCount;
+
+    @Schema(description = "Medida avulsa de cada embalagem nesta entrada (opcional; substitui o packageQuantity padrão apenas neste lançamento)", example = "0.900")
+    @DecimalMin(value = "0.001", message = "A medida da embalagem deve ser maior que zero")
+    @Digits(integer = 9, fraction = 3, message = "A medida da embalagem aceita até 9 dígitos inteiros e 3 casas decimais")
+    private BigDecimal overridePackageQuantity;
 
     @Schema(description = "UUID da loja (obrigatório em SALE_DEDUCTION; opcional nos demais tipos)")
     private UUID storeId;
@@ -40,4 +51,12 @@ public class RegisterStockMovementRequestDTO {
     @Size(min = 2, max = 255, message = "O motivo deve ter entre 2 e 255 caracteres")
     @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
     private String reason;
+
+    @JsonIgnore
+    @AssertTrue(message = "Informe a quantidade direta ou a quantidade de embalagens, nunca ambos simultaneamente")
+    public boolean isQuantityOrPackageSelectionValid() {
+        boolean hasDirectQuantity = this.quantity != null;
+        boolean hasPackageCount = this.packageCount != null;
+        return hasDirectQuantity != hasPackageCount;
+    }
 }

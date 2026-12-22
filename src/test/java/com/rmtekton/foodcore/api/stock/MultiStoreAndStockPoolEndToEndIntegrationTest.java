@@ -1,5 +1,10 @@
 package com.rmtekton.foodcore.api.stock;
 
+import com.rmtekton.foodcore.domain.stock.StockItem;
+import com.rmtekton.foodcore.domain.stock.StockItemService;
+import com.rmtekton.foodcore.domain.stock.StockPool;
+import com.rmtekton.foodcore.domain.stock.StockPoolService;
+import com.rmtekton.foodcore.domain.stock.StockUnitOfMeasure;
 import com.rmtekton.foodcore.domain.user.User;
 import com.rmtekton.foodcore.domain.user.UserRepository;
 import com.rmtekton.foodcore.domain.user.UserService;
@@ -21,6 +26,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -55,6 +61,12 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
     private UserRepository userRepository;
 
     @Autowired
+    private StockPoolService stockPoolService;
+
+    @Autowired
+    private StockItemService stockItemService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private MockMvc mockMvc;
@@ -85,17 +97,22 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
     }
 
     @Test
-    @DisplayName("Deve retornar 401 para anônimo e 403 Forbidden em português para ROLE_USER em todas as rotas do Slice 2")
-    void shouldRejectAnonymousWith401AndRegularUserWith403AcrossAllSlice2Endpoints() throws Exception {
+    @DisplayName("Deve retornar 401 para anônimo, liberar somente leitura de StockPool/StockItem para ROLE_USER e bloquear escrita, lojas e movimentações com 403")
+    void shouldEnforcePermissionsForAnonymousAndRegularUserAcrossSlice2Endpoints() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String userEmail = "user-slice2-" + suffix + "@rmtekton.com";
         createdEmails.add(userEmail);
         userService.register("Operador Cozinha", userEmail, "SenhaUser2026");
 
+        StockPool pool = stockPoolService.create("Pool Leitura USER " + suffix, "Visível para equipe");
+        createdPoolIds.add(pool.getId());
+        StockItem item = stockItemService.create(
+                pool.getId(), "Mussarela Leitura", "MUSS-RO-" + suffix,
+                StockUnitOfMeasure.KG, new BigDecimal("2.000"), new BigDecimal("4.000")
+        );
+
         String ip = uniqueTestIp();
         Cookie userCookie = loginAndExtractCookie(userEmail, "SenhaUser2026", ip);
-        UUID randomPoolId = UUID.randomUUID();
-        UUID randomItemId = UUID.randomUUID();
         UUID randomStoreId = UUID.randomUUID();
 
         // 1) Anônimo -> 401 Unauthorized
@@ -106,12 +123,29 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
         mockMvc.perform(get("/api/v1/stores").with(remoteIp(ip)))
                 .andExpect(status().isUnauthorized());
 
-        // 2) ROLE_USER autenticado -> 403 Forbidden em 100% das rotas do Slice 2
-        mockMvc.perform(get("/api/v1/stock-pools").cookie(userCookie).with(remoteIp(ip)))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.status").value(403))
-                .andExpect(jsonPath("$.message").value("Acesso negado. Você não tem permissão para realizar esta operação."));
+        mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items", pool.getId()).with(remoteIp(ip)))
+                .andExpect(status().isUnauthorized());
 
+        // 2) ROLE_USER autenticado -> leitura liberada (200 OK) em StockPool e StockItem
+        mockMvc.perform(get("/api/v1/stock-pools").cookie(userCookie).with(remoteIp(ip)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/stock-pools/{poolId}", pool.getId()).cookie(userCookie).with(remoteIp(ip)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(pool.getId().toString()));
+
+        mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items", pool.getId()).cookie(userCookie).with(remoteIp(ip)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(item.getId().toString()))
+                .andExpect(jsonPath("$[0].healthStatus").value("BELOW_MINIMUM"));
+
+        mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items/{itemId}", pool.getId(), item.getId())
+                        .cookie(userCookie)
+                        .with(remoteIp(ip)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packageQuantity").value(4.0));
+
+        // 3) ROLE_USER autenticado -> 403 Forbidden em escrita de StockPool/StockItem, em todas as rotas de Store e em todo StockMovement
         mockMvc.perform(post("/api/v1/stock-pools")
                         .cookie(userCookie)
                         .with(remoteIp(ip))
@@ -119,6 +153,43 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                         .content("""
                                 {"name": "Pool Proibido", "description": "Tentativa USER"}
                                 """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.message").value("Acesso negado. Você não tem permissão para realizar esta operação."));
+
+        mockMvc.perform(patch("/api/v1/stock-pools/{poolId}", pool.getId())
+                        .cookie(userCookie)
+                        .with(remoteIp(ip))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name": "Pool Editado USER", "description": "Proibido"}
+                                """))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/stock-pools/{poolId}", pool.getId()).cookie(userCookie).with(remoteIp(ip)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/stock-pools/{poolId}/items", pool.getId())
+                        .cookie(userCookie)
+                        .with(remoteIp(ip))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name": "Insumo Proibido", "sku": "PROIB-01", "unitOfMeasure": "KG", "minimumQuantity": 1.000}
+                                """))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/v1/stock-pools/{poolId}/items/{itemId}", pool.getId(), item.getId())
+                        .cookie(userCookie)
+                        .with(remoteIp(ip))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name": "Mussarela Alterada", "sku": "MUSS-RO-%s", "unitOfMeasure": "KG", "minimumQuantity": 0.000}
+                                """.formatted(suffix)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/stock-pools/{poolId}/items/{itemId}", pool.getId(), item.getId())
+                        .cookie(userCookie)
+                        .with(remoteIp(ip)))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(get("/api/v1/stores").cookie(userCookie).with(remoteIp(ip)))
@@ -130,16 +201,13 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"name": "Loja Proibida", "code": "PROIBIDA", "stockPoolId": "%s"}
-                                """.formatted(randomPoolId)))
+                                """.formatted(pool.getId())))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(delete("/api/v1/stores/{id}", randomStoreId).cookie(userCookie).with(remoteIp(ip)))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items", randomPoolId).cookie(userCookie).with(remoteIp(ip)))
-                .andExpect(status().isForbidden());
-
-        mockMvc.perform(post("/api/v1/stock-pools/{poolId}/items/{itemId}/movements", randomPoolId, randomItemId)
+        mockMvc.perform(post("/api/v1/stock-pools/{poolId}/items/{itemId}/movements", pool.getId(), item.getId())
                         .cookie(userCookie)
                         .with(remoteIp(ip))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -148,7 +216,7 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                                 """))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items/{itemId}/movements", randomPoolId, randomItemId)
+        mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items/{itemId}/movements", pool.getId(), item.getId())
                         .cookie(userCookie)
                         .with(remoteIp(ip)))
                 .andExpect(status().isForbidden());
@@ -217,7 +285,7 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                 .andReturn();
         UUID storeBId = extractId(storeBResult);
 
-        // Listar lojas filtrando por stockPoolId (sem LazyInitializationException!)
+        // Listar lojas filtrando por stockPoolId (sem LazyInitializationException)
         mockMvc.perform(get("/api/v1/stores")
                         .param("stockPoolId", poolId.toString())
                         .cookie(adminCookie)
@@ -236,7 +304,7 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                 .andExpect(status().is4xxClientError())
                 .andExpect(jsonPath("$.message").value("Unidade de medida inválida. Valores aceitos: KG, G, L, ML, UNIT"));
 
-        // 5) Criar insumo válido (saldo nasce 0.000, belowMinimum=true) -> 201
+        // 5) Criar insumo válido (saldo nasce 0.000, belowMinimum=true, healthStatus=BELOW_MINIMUM) -> 201
         MvcResult itemResult = mockMvc.perform(post("/api/v1/stock-pools/{poolId}/items", poolId)
                         .cookie(adminCookie)
                         .with(remoteIp(ip))
@@ -248,6 +316,7 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                 .andExpect(jsonPath("$.sku").value(("MUSS-" + suffix).toUpperCase()))
                 .andExpect(jsonPath("$.currentQuantity").value(0.0))
                 .andExpect(jsonPath("$.belowMinimum").value(true))
+                .andExpect(jsonPath("$.healthStatus").value("BELOW_MINIMUM"))
                 .andReturn();
         UUID itemId = extractId(itemResult);
 
@@ -264,7 +333,7 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                 .andExpect(jsonPath("$.balanceBefore").value(0.0))
                 .andExpect(jsonPath("$.balanceAfter").value(1.0));
 
-        // 7) Baixa por venda excedendo saldo (-2.500 -> saldo final -1.500, ADR-003 não-bloqueante!) -> 201
+        // 7) Baixa por venda excedendo saldo (-2.500 -> saldo final -1.500, ADR-003 não-bloqueante) -> 201
         mockMvc.perform(post("/api/v1/stock-pools/{poolId}/items/{itemId}/movements", poolId, itemId)
                         .cookie(adminCookie)
                         .with(remoteIp(ip))
@@ -289,7 +358,8 @@ class MultiStoreAndStockPoolEndToEndIntegrationTest {
                                 """.formatted(suffix)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Mussarela Búfala"))
-                .andExpect(jsonPath("$.currentQuantity").value(-1.5));
+                .andExpect(jsonPath("$.currentQuantity").value(-1.5))
+                .andExpect(jsonPath("$.healthStatus").value("NEGATIVE"));
 
         mockMvc.perform(get("/api/v1/stock-pools/{poolId}/items/{itemId}/movements", poolId, itemId)
                         .cookie(adminCookie)
