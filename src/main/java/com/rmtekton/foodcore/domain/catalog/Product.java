@@ -79,6 +79,10 @@ public class Product {
     private boolean allowHalfAndHalf = false;
 
     @Builder.Default
+    @Column(name = "promotional", nullable = false)
+    private boolean promotional = false;
+
+    @Builder.Default
     @Column(name = "available", nullable = false)
     private boolean available = true;
 
@@ -95,6 +99,10 @@ public class Product {
     @Builder.Default
     @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
     private List<ProductRecipeItem> recipeItems = new ArrayList<>();
+
+    @Builder.Default
+    @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
+    private List<ProductPauseReason> pauseReasons = new ArrayList<>();
 
     @PrePersist
     void onCreate() {
@@ -120,6 +128,11 @@ public class Product {
                 : (this.productBase != null ? this.productBase.getId() : null);
     }
 
+    public boolean isPizzaCategory() {
+        return this.category == ProductCategory.SAVORY_PIZZA
+                || this.category == ProductCategory.SWEET_PIZZA;
+    }
+
     public void updateDetails(
             ProductBase productBase,
             String name,
@@ -130,6 +143,20 @@ public class Product {
             BigDecimal price,
             boolean allowHalfAndHalf
     ) {
+        updateDetails(productBase, name, sku, category, description, imageUrl, price, allowHalfAndHalf, this.promotional);
+    }
+
+    public void updateDetails(
+            ProductBase productBase,
+            String name,
+            String sku,
+            ProductCategory category,
+            String description,
+            String imageUrl,
+            BigDecimal price,
+            boolean allowHalfAndHalf,
+            boolean promotional
+    ) {
         this.productBase = productBase;
         this.productBaseId = productBase != null ? productBase.getId() : null;
         this.name = name;
@@ -139,6 +166,7 @@ public class Product {
         this.imageUrl = imageUrl;
         this.price = price;
         this.allowHalfAndHalf = allowHalfAndHalf;
+        this.promotional = promotional;
     }
 
     public void changeAvailability(boolean available) {

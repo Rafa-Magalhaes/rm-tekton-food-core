@@ -41,6 +41,9 @@ class ProductBaseServiceTest {
     private ProductRepository productRepository;
 
     @Mock
+    private ProductCrustRepository productCrustRepository;
+
+    @Mock
     private StockPoolRepository stockPoolRepository;
 
     @Mock
@@ -54,8 +57,8 @@ class ProductBaseServiceTest {
     class StandardScenarios {
 
         @Test
-        @DisplayName("Deve criar base estrutural Pizza G com Massa e Caixa e normalizar código em maiúsculas")
-        void shouldCreateStructuralProductBaseWithIngredients() {
+        @DisplayName("Deve criar base estrutural Pizza G com allowCrust=true, Massa e Caixa e normalizar código em maiúsculas")
+        void shouldCreateStructuralProductBaseWithIngredientsAndAllowCrust() {
             UUID poolId = UUID.randomUUID();
             UUID doughId = UUID.randomUUID();
             UUID boxId = UUID.randomUUID();
@@ -75,6 +78,7 @@ class ProductBaseServiceTest {
                     poolId,
                     "  Pizza Grande  ",
                     "  pizza-g ",
+                    true,
                     List.of(
                             RecipeIngredientInput.builder().stockItemId(doughId).quantity(BigDecimal.ONE).build(),
                             RecipeIngredientInput.builder().stockItemId(boxId).quantity(BigDecimal.ONE).build()
@@ -83,6 +87,7 @@ class ProductBaseServiceTest {
 
             assertThat(details.getBase().getName()).isEqualTo("Pizza Grande");
             assertThat(details.getBase().getCode()).isEqualTo("PIZZA-G");
+            assertThat(details.getBase().isAllowCrust()).isTrue();
             assertThat(details.getItems()).hasSize(2);
         }
     }
@@ -114,11 +119,12 @@ class ProductBaseServiceTest {
         }
 
         @Test
-        @DisplayName("Deve bloquear Soft Delete de base estrutural que possua produtos ativos vinculados")
-        void shouldBlockDeactivationWhenActiveProductsAreLinked() {
+        @DisplayName("Deve bloquear Soft Delete de base com produtos ativos ou bordas ativas e bloquear desabilitar allowCrust com bordas ativas")
+        void shouldBlockDeactivationOrDisablingCrustWhenActiveProductsOrCrustsAreLinked() {
             UUID poolId = UUID.randomUUID();
             UUID baseId = UUID.randomUUID();
-            ProductBase base = ProductBase.builder().id(baseId).name("Pizza G").code("PIZZA-G").active(true).build();
+            UUID itemId = UUID.randomUUID();
+            ProductBase base = ProductBase.builder().id(baseId).name("Pizza G").code("PIZZA-G").allowCrust(true).active(true).build();
 
             when(productBaseRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(baseId, poolId))
                     .thenReturn(Optional.of(base));
@@ -128,7 +134,28 @@ class ProductBaseServiceTest {
                     .isInstanceOf(BusinessRuleException.class)
                     .hasMessageContaining("produtos ativos vinculados");
 
+            when(productRepository.existsByProductBaseIdAndActiveTrue(baseId)).thenReturn(false);
+            when(productCrustRepository.existsByProductBaseIdAndActiveTrue(baseId)).thenReturn(true);
+
+            assertThatThrownBy(() -> productBaseService.deactivate(poolId, baseId))
+                    .isInstanceOf(BusinessRuleException.class)
+                    .hasMessageContaining("bordas ativas vinculadas");
+
+            when(productBaseRepository.existsAnotherActiveByPoolAndCode(poolId, "PIZZA-G", baseId)).thenReturn(false);
+
+            assertThatThrownBy(() -> productBaseService.update(
+                    poolId,
+                    baseId,
+                    "Pizza G",
+                    "PIZZA-G",
+                    false,
+                    List.of(RecipeIngredientInput.builder().stockItemId(itemId).quantity(BigDecimal.ONE).build())
+            ))
+                    .isInstanceOf(BusinessRuleException.class)
+                    .hasMessageContaining("desabilitar bordas");
+
             assertThat(base.isActive()).isTrue();
+            assertThat(base.isAllowCrust()).isTrue();
             verify(productBaseRepository, never()).save(any());
         }
 

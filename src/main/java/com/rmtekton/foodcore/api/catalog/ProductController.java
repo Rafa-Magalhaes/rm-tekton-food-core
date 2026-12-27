@@ -37,7 +37,7 @@ public class ProductController {
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Cadastrar produto com ficha técnica", description = "Cria um produto ativo já vinculado à sua ficha técnica obrigatória e base estrutural opcional (exclusivo ADMIN).")
+    @Operation(summary = "Cadastrar produto com ficha técnica", description = "Cria um produto ativo já vinculado à sua ficha técnica obrigatória, base estrutural opcional e flag promotional (exclusivo ADMIN).")
     public ResponseEntity<ProductResponseDTO> create(
             @PathVariable UUID poolId,
             @Valid @RequestBody CreateProductRequestDTO request
@@ -53,6 +53,7 @@ public class ProductController {
                 request.getImageUrl(),
                 request.getPrice(),
                 Boolean.TRUE.equals(request.getAllowHalfAndHalf()),
+                Boolean.TRUE.equals(request.getPromotional()),
                 catalogConverter.toIngredientInputs(request.getRecipeItems())
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(catalogConverter.toProductResponse(created));
@@ -60,7 +61,7 @@ public class ProductController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
-    @Operation(summary = "Listar produtos ativos com ficha técnica", description = "Lista todos os produtos ativos do StockPool com base, ficha técnica e saldos atuais (ADMIN e USER).")
+    @Operation(summary = "Listar produtos ativos com ficha técnica", description = "Lista todos os produtos ativos do StockPool com base, ficha técnica, saldos atuais e motivos de pausa (ADMIN e USER).")
     public ResponseEntity<List<ProductResponseDTO>> listByPool(@PathVariable UUID poolId) {
         List<ProductResponseDTO> response = productService.findAllActiveByPool(poolId).stream()
                 .map(catalogConverter::toProductResponse)
@@ -70,7 +71,7 @@ public class ProductController {
 
     @GetMapping("/{productId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
-    @Operation(summary = "Consultar produto e ficha técnica por ID", description = "Retorna os detalhes do produto, insumos da base, ficha técnica e saldos de estoque (ADMIN e USER).")
+    @Operation(summary = "Consultar produto e ficha técnica por ID", description = "Retorna os detalhes do produto, insumos da base, ficha técnica, saldos de estoque e motivos de pausa (ADMIN e USER).")
     public ResponseEntity<ProductResponseDTO> getById(
             @PathVariable UUID poolId,
             @PathVariable UUID productId
@@ -81,7 +82,7 @@ public class ProductController {
 
     @PatchMapping("/{productId}")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Atualizar produto e ficha técnica", description = "Atualiza dados de vitrine, preço, base estrutural e ficha técnica completa do produto (exclusivo ADMIN).")
+    @Operation(summary = "Atualizar produto e ficha técnica", description = "Atualiza dados de vitrine, preço, base estrutural, flag promotional e ficha técnica completa do produto (exclusivo ADMIN).")
     public ResponseEntity<ProductResponseDTO> update(
             @PathVariable UUID poolId,
             @PathVariable UUID productId,
@@ -99,6 +100,7 @@ public class ProductController {
                 request.getImageUrl(),
                 request.getPrice(),
                 Boolean.TRUE.equals(request.getAllowHalfAndHalf()),
+                Boolean.TRUE.equals(request.getPromotional()),
                 catalogConverter.toIngredientInputs(request.getRecipeItems())
         );
         return ResponseEntity.ok(catalogConverter.toProductResponse(updated));
@@ -106,7 +108,7 @@ public class ProductController {
 
     @PatchMapping("/{productId}/availability")
     @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
-    @Operation(summary = "Pausar ou despausar item no cardápio (ADR-003)", description = "Altera a disponibilidade manual do produto no cardápio virtual sem editar preço ou ficha técnica (ADMIN e USER).")
+    @Operation(summary = "Pausar ou despausar item individualmente no cardápio (ADR-003)", description = "Com available = false grava trava MANUAL somente neste produto; com available = true executa despausa soberana removendo todas as travas deste produto (ADMIN e USER).")
     public ResponseEntity<ProductResponseDTO> updateAvailability(
             @PathVariable UUID poolId,
             @PathVariable UUID productId,

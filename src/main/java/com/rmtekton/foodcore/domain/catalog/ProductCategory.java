@@ -4,6 +4,5 @@ public enum ProductCategory {
     SAVORY_PIZZA,
     SWEET_PIZZA,
     DRINK,
-    SIDE,
-    OTHER
+    COMBO
 }

@@ -25,14 +25,18 @@ public class ConsumptionAndCapacityService {
 
     private static final String POOL_NOT_FOUND_MESSAGE = "Centro de estoque não encontrado";
     private static final String PRODUCT_NOT_FOUND_MESSAGE = "Produto não encontrado neste centro de estoque";
+    private static final String CRUST_NOT_FOUND_MESSAGE = "Borda recheada não encontrada neste centro de estoque";
     private static final BigDecimal ZERO_SCALE_3 = BigDecimal.ZERO.setScale(3, RoundingMode.UNNECESSARY);
     private static final BigDecimal TWO = BigDecimal.valueOf(2);
     private static final int MAX_SIMULATION_QUANTITY = 10_000;
 
     private final StockPoolRepository stockPoolRepository;
     private final ProductRepository productRepository;
+    private final ProductBaseRepository productBaseRepository;
     private final ProductBaseItemRepository productBaseItemRepository;
     private final ProductRecipeItemRepository productRecipeItemRepository;
+    private final ProductCrustRepository productCrustRepository;
+    private final ProductCrustRecipeItemRepository productCrustRecipeItemRepository;
 
     @Transactional(readOnly = true)
     public Map<UUID, BigDecimal> calculateOrderItemConsumption(
@@ -41,10 +45,26 @@ public class ConsumptionAndCapacityService {
             UUID secondHalfProductId,
             int quantity
     ) {
+        return calculateOrderItemConsumption(stockPoolId, primaryProductId, secondHalfProductId, null, quantity);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, BigDecimal> calculateOrderItemConsumption(
+            UUID stockPoolId,
+            UUID primaryProductId,
+            UUID secondHalfProductId,
+            UUID productCrustId,
+            int quantity
+    ) {
         if (quantity < 1 || quantity > MAX_SIMULATION_QUANTITY) {
             throw new BusinessRuleException("A quantidade deve estar entre 1 e " + MAX_SIMULATION_QUANTITY);
         }
-        UnitConsumptionBreakdown breakdown = computeUnitBreakdown(stockPoolId, primaryProductId, secondHalfProductId);
+        UnitConsumptionBreakdown breakdown = computeUnitBreakdown(
+                stockPoolId,
+                primaryProductId,
+                secondHalfProductId,
+                productCrustId
+        );
         BigDecimal multiplier = BigDecimal.valueOf(quantity);
 
         Map<UUID, BigDecimal> totalByStockItem = new LinkedHashMap<>();
@@ -63,7 +83,22 @@ public class ConsumptionAndCapacityService {
             UUID primaryProductId,
             UUID secondHalfProductId
     ) {
-        UnitConsumptionBreakdown breakdown = computeUnitBreakdown(stockPoolId, primaryProductId, secondHalfProductId);
+        return calculateCapacity(stockPoolId, primaryProductId, secondHalfProductId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ProductCapacityResult calculateCapacity(
+            UUID stockPoolId,
+            UUID primaryProductId,
+            UUID secondHalfProductId,
+            UUID productCrustId
+    ) {
+        UnitConsumptionBreakdown breakdown = computeUnitBreakdown(
+                stockPoolId,
+                primaryProductId,
+                secondHalfProductId,
+                productCrustId
+        );
 
         long minCapacity = Long.MAX_VALUE;
         List<IngredientConsumption> ingredientResults = new ArrayList<>();
@@ -105,6 +140,8 @@ public class ConsumptionAndCapacityService {
                 .primaryProductName(breakdown.primaryProduct().getName())
                 .secondHalfProductId(breakdown.secondHalfProduct() != null ? breakdown.secondHalfProduct().getId() : null)
                 .secondHalfProductName(breakdown.secondHalfProduct() != null ? breakdown.secondHalfProduct().getName() : null)
+                .productCrustId(breakdown.productCrust() != null ? breakdown.productCrust().getId() : null)
+                .productCrustName(breakdown.productCrust() != null ? breakdown.productCrust().getName() : null)
                 .halfAndHalf(breakdown.secondHalfProduct() != null)
                 .maxProducibleUnits(finalMaxCapacity)
                 .bottleneckStockItemIds(bottlenecks)
@@ -135,7 +172,8 @@ public class ConsumptionAndCapacityService {
             UnitConsumptionBreakdown breakdown = computeUnitBreakdown(
                     stockPoolId,
                     item.getPrimaryProductId(),
-                    item.getSecondHalfProductId()
+                    item.getSecondHalfProductId(),
+                    item.getProductCrustId()
             );
             BigDecimal multiplier = BigDecimal.valueOf(item.getQuantity());
 
@@ -195,7 +233,8 @@ public class ConsumptionAndCapacityService {
     private UnitConsumptionBreakdown computeUnitBreakdown(
             UUID stockPoolId,
             UUID primaryProductId,
-            UUID secondHalfProductId
+            UUID secondHalfProductId,
+            UUID productCrustId
     ) {
         if (stockPoolId == null || primaryProductId == null) {
             throw new ResourceNotFoundException(PRODUCT_NOT_FOUND_MESSAGE);
@@ -216,6 +255,11 @@ public class ConsumptionAndCapacityService {
 
                 validateHalfAndHalfCompatibility(primaryProduct, secondHalfProduct);
             }
+        }
+
+        ProductCrust productCrust = null;
+        if (productCrustId != null) {
+            productCrust = validateAndLoadCrust(stockPoolId, primaryProduct, secondHalfProduct, productCrustId);
         }
 
         // Acumulador em escala 4: divisão por 2 de números de 3 casas decimais é sempre exata na 4ª casa
@@ -248,21 +292,77 @@ public class ConsumptionAndCapacityService {
             addHalfRecipe(secondRecipe, scale4Totals, stockItemById);
         }
 
+        // 3) Borda recheada (100% da ficha técnica da borda somada no MESMO acumulador antes de arredondar)
+        if (productCrust != null) {
+            List<ProductCrustRecipeItem> crustRecipe = productCrustRecipeItemRepository.findAllWithStockItemByCrustId(
+                    productCrust.getId()
+            );
+            if (crustRecipe.isEmpty()) {
+                throw new BusinessRuleException("A borda selecionada não possui ficha técnica configurada para cálculo de consumo");
+            }
+            for (ProductCrustRecipeItem crustItem : crustRecipe) {
+                BigDecimal qtyScale4 = crustItem.getQuantity().setScale(4, RoundingMode.UNNECESSARY);
+                scale4Totals.merge(crustItem.getStockItemId(), qtyScale4, BigDecimal::add);
+                stockItemById.putIfAbsent(crustItem.getStockItemId(), crustItem.getStockItem());
+            }
+        }
+
         if (scale4Totals.isEmpty()) {
             throw new BusinessRuleException("Este produto não possui ficha técnica configurada para cálculo de consumo");
         }
 
-        // 3) Consolidação para 3 casas decimais com arredondamento conservador para cima (CEILING) apenas no total final por insumo
+        // 4) Consolidação para 3 casas decimais com arredondamento conservador para cima (CEILING) apenas no total final por insumo
         Map<UUID, BigDecimal> finalScale3Totals = new LinkedHashMap<>();
         for (Map.Entry<UUID, BigDecimal> entry : scale4Totals.entrySet()) {
             BigDecimal consolidated = entry.getValue().setScale(3, RoundingMode.CEILING);
             finalScale3Totals.put(entry.getKey(), consolidated);
         }
 
-        return new UnitConsumptionBreakdown(primaryProduct, secondHalfProduct, finalScale3Totals, stockItemById);
+        return new UnitConsumptionBreakdown(primaryProduct, secondHalfProduct, productCrust, finalScale3Totals, stockItemById);
+    }
+
+    private ProductCrust validateAndLoadCrust(
+            UUID stockPoolId,
+            Product primaryProduct,
+            Product secondHalfProduct,
+            UUID productCrustId
+    ) {
+        if (!primaryProduct.isPizzaCategory()
+                || (secondHalfProduct != null && !secondHalfProduct.isPizzaCategory())) {
+            throw new BusinessRuleException("Apenas pizzas podem receber borda recheada");
+        }
+        if (primaryProduct.isPromotional()
+                || (secondHalfProduct != null && secondHalfProduct.isPromotional())) {
+            throw new BusinessRuleException("Produtos promocionais não permitem adição de borda recheada");
+        }
+        if (primaryProduct.getProductBaseId() == null) {
+            throw new BusinessRuleException("Apenas pizzas vinculadas a uma base estrutural que aceita borda podem receber borda recheada");
+        }
+
+        ProductBase base = productBaseRepository.findByIdAndStockPoolIdAndActiveTrue(
+                        primaryProduct.getProductBaseId(),
+                        stockPoolId
+                )
+                .orElseThrow(() -> new ResourceNotFoundException("Base estrutural do produto não encontrada neste centro de estoque"));
+
+        if (!base.isAllowCrust()) {
+            throw new BusinessRuleException("A base estrutural desta pizza não permite adição de borda recheada");
+        }
+
+        ProductCrust crust = productCrustRepository.findByIdAndStockPoolIdAndActiveTrue(productCrustId, stockPoolId)
+                .orElseThrow(() -> new ResourceNotFoundException(CRUST_NOT_FOUND_MESSAGE));
+
+        if (!base.getId().equals(crust.getProductBaseId())) {
+            throw new BusinessRuleException("A borda selecionada não é compatível com a base estrutural (tamanho) desta pizza");
+        }
+
+        return crust;
     }
 
     private void validateHalfAndHalfCompatibility(Product primary, Product secondHalf) {
+        if (primary.isPromotional() || secondHalf.isPromotional()) {
+            throw new BusinessRuleException("Produtos promocionais não permitem montagem meio-a-meio");
+        }
         if (!primary.isAllowHalfAndHalf() || !secondHalf.isAllowHalfAndHalf()) {
             throw new BusinessRuleException("Ambos os sabores selecionados precisam permitir montagem meio-a-meio");
         }
@@ -298,6 +398,7 @@ public class ConsumptionAndCapacityService {
     private record UnitConsumptionBreakdown(
             Product primaryProduct,
             Product secondHalfProduct,
+            ProductCrust productCrust,
             Map<UUID, BigDecimal> unitQuantityByStockItem,
             Map<UUID, StockItem> stockItemById
     ) {

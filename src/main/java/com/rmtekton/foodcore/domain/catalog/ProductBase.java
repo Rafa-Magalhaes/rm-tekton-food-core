@@ -52,6 +52,10 @@ public class ProductBase {
     private String code;
 
     @Builder.Default
+    @Column(name = "allow_crust", nullable = false)
+    private boolean allowCrust = false;
+
+    @Builder.Default
     @Column(name = "active", nullable = false)
     private boolean active = true;
 
@@ -68,6 +72,10 @@ public class ProductBase {
     @Builder.Default
     @OneToMany(mappedBy = "productBase", fetch = FetchType.LAZY)
     private List<Product> products = new ArrayList<>();
+
+    @Builder.Default
+    @OneToMany(mappedBy = "productBase", fetch = FetchType.LAZY)
+    private List<ProductCrust> crusts = new ArrayList<>();
 
     @PrePersist
     void onCreate() {
@@ -88,8 +96,13 @@ public class ProductBase {
     }
 
     public void updateDetails(String name, String code) {
+        updateDetails(name, code, this.allowCrust);
+    }
+
+    public void updateDetails(String name, String code, boolean allowCrust) {
         this.name = name;
         this.code = code;
+        this.allowCrust = allowCrust;
     }
 
     public void deactivate() {

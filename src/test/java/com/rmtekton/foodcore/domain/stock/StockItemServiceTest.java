@@ -1,6 +1,7 @@
 package com.rmtekton.foodcore.domain.stock;
 
 import com.rmtekton.foodcore.domain.catalog.ProductBaseItemRepository;
+import com.rmtekton.foodcore.domain.catalog.ProductCrustRecipeItemRepository;
 import com.rmtekton.foodcore.domain.catalog.ProductRecipeItemRepository;
 import com.rmtekton.foodcore.domain.exception.BusinessRuleException;
 import com.rmtekton.foodcore.domain.exception.ConflictException;
@@ -40,6 +41,9 @@ class StockItemServiceTest {
 
     @Mock
     private ProductRecipeItemRepository productRecipeItemRepository;
+
+    @Mock
+    private ProductCrustRecipeItemRepository productCrustRecipeItemRepository;
 
     @InjectMocks
     private StockItemService stockItemService;
@@ -83,7 +87,6 @@ class StockItemServiceTest {
         @Test
         @DisplayName("Deve avaliar os 4 estados de saúde (NEGATIVE, BELOW_MINIMUM, AT_RISK até min+2*step, OK acima)")
         void shouldEvaluateAllFourStockHealthStatusesAccurately() {
-            // Molho: mínimo 2.700 L, pacote 0.900 L -> AT_RISK vai de 2.700 até 4.500 (2.700 + 2*0.900); OK > 4.500
             BigDecimal min = new BigDecimal("2.700");
             BigDecimal step = new BigDecimal("0.900");
 
@@ -96,7 +99,6 @@ class StockItemServiceTest {
             assertThat(StockHealthStatus.evaluate(new BigDecimal("4.501"), min, step)).isEqualTo(StockHealthStatus.OK);
             assertThat(StockHealthStatus.evaluate(new BigDecimal("5.400"), min, step)).isEqualTo(StockHealthStatus.OK);
 
-            // Caso min == 0.000 (passo padrão 1.000): saldo 0..2 = AT_RISK; 3 em diante = OK; < 0 = NEGATIVE
             assertThat(StockHealthStatus.evaluate(new BigDecimal("-1.000"), new BigDecimal("0.000"), new BigDecimal("1.000")))
                     .isEqualTo(StockHealthStatus.NEGATIVE);
             assertThat(StockHealthStatus.evaluate(new BigDecimal("0.000"), new BigDecimal("0.000"), new BigDecimal("1.000")))
@@ -162,6 +164,7 @@ class StockItemServiceTest {
                     .thenReturn(Optional.of(item));
             when(productBaseItemRepository.existsActiveBaseUsingStockItem(itemId)).thenReturn(false);
             when(productRecipeItemRepository.existsActiveProductUsingStockItem(itemId)).thenReturn(false);
+            when(productCrustRecipeItemRepository.existsActiveCrustUsingStockItem(itemId)).thenReturn(false);
 
             stockItemService.deactivate(poolId, itemId);
 
@@ -177,11 +180,11 @@ class StockItemServiceTest {
     class BlackSwanScenarios {
 
         @Test
-        @DisplayName("Deve bloquear Soft Delete de insumo vinculado a base estrutural ativa ou ficha técnica de produto ativo")
-        void shouldBlockDeactivationWhenStockItemIsUsedInActiveBaseOrRecipe() {
+        @DisplayName("Deve bloquear Soft Delete de insumo vinculado a base ativa, ficha técnica de produto ativo ou borda ativa")
+        void shouldBlockDeactivationWhenStockItemIsUsedInActiveBaseRecipeOrCrust() {
             UUID poolId = UUID.randomUUID();
             UUID itemId = UUID.randomUUID();
-            StockItem item = StockItem.builder().id(itemId).name("Mussarela").active(true).build();
+            StockItem item = StockItem.builder().id(itemId).name("Catupiry").active(true).build();
 
             when(stockItemRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(itemId, poolId))
                     .thenReturn(Optional.of(item));
@@ -196,7 +199,14 @@ class StockItemServiceTest {
 
             assertThatThrownBy(() -> stockItemService.deactivate(poolId, itemId))
                     .isInstanceOf(BusinessRuleException.class)
-                    .hasMessageContaining("ficha técnica");
+                    .hasMessageContaining("produtos ativos");
+
+            when(productRecipeItemRepository.existsActiveProductUsingStockItem(itemId)).thenReturn(false);
+            when(productCrustRecipeItemRepository.existsActiveCrustUsingStockItem(itemId)).thenReturn(true);
+
+            assertThatThrownBy(() -> stockItemService.deactivate(poolId, itemId))
+                    .isInstanceOf(BusinessRuleException.class)
+                    .hasMessageContaining("bordas ativas");
 
             assertThat(item.isActive()).isTrue();
             verify(stockItemRepository, never()).save(any());

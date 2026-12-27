@@ -11,5 +11,6 @@ public class BatchSimulationItemInput {
 
     private final UUID primaryProductId;
     private final UUID secondHalfProductId;
+    private final UUID productCrustId;
     private final int quantity;
 }

@@ -4,12 +4,16 @@ import com.rmtekton.foodcore.api.catalog.dto.BatchIngredientProjectionResponseDT
 import com.rmtekton.foodcore.api.catalog.dto.BatchSimulationItemRequestDTO;
 import com.rmtekton.foodcore.api.catalog.dto.BatchSimulationResponseDTO;
 import com.rmtekton.foodcore.api.catalog.dto.IngredientConsumptionResponseDTO;
+import com.rmtekton.foodcore.api.catalog.dto.PauseReasonResponseDTO;
 import com.rmtekton.foodcore.api.catalog.dto.ProductBaseResponseDTO;
 import com.rmtekton.foodcore.api.catalog.dto.ProductCapacityResponseDTO;
+import com.rmtekton.foodcore.api.catalog.dto.ProductCrustResponseDTO;
 import com.rmtekton.foodcore.api.catalog.dto.ProductResponseDTO;
+import com.rmtekton.foodcore.api.catalog.dto.PublicMenuCrustResponseDTO;
 import com.rmtekton.foodcore.api.catalog.dto.PublicMenuProductResponseDTO;
 import com.rmtekton.foodcore.api.catalog.dto.RecipeIngredientRequestDTO;
 import com.rmtekton.foodcore.api.catalog.dto.RecipeIngredientResponseDTO;
+import com.rmtekton.foodcore.api.catalog.dto.StockItemAvailabilityBatchResponseDTO;
 import com.rmtekton.foodcore.domain.catalog.BatchIngredientProjection;
 import com.rmtekton.foodcore.domain.catalog.BatchSimulationItemInput;
 import com.rmtekton.foodcore.domain.catalog.BatchSimulationResult;
@@ -20,9 +24,15 @@ import com.rmtekton.foodcore.domain.catalog.ProductBaseDetails;
 import com.rmtekton.foodcore.domain.catalog.ProductBaseItem;
 import com.rmtekton.foodcore.domain.catalog.ProductCapacityResult;
 import com.rmtekton.foodcore.domain.catalog.ProductCategory;
+import com.rmtekton.foodcore.domain.catalog.ProductCrust;
+import com.rmtekton.foodcore.domain.catalog.ProductCrustDetails;
+import com.rmtekton.foodcore.domain.catalog.ProductCrustPauseReason;
+import com.rmtekton.foodcore.domain.catalog.ProductCrustRecipeItem;
 import com.rmtekton.foodcore.domain.catalog.ProductDetails;
+import com.rmtekton.foodcore.domain.catalog.ProductPauseReason;
 import com.rmtekton.foodcore.domain.catalog.ProductRecipeItem;
 import com.rmtekton.foodcore.domain.catalog.RecipeIngredientInput;
+import com.rmtekton.foodcore.domain.catalog.StockItemAvailabilityBatchResult;
 import com.rmtekton.foodcore.domain.exception.BusinessRuleException;
 import com.rmtekton.foodcore.domain.stock.StockItem;
 import org.springframework.stereotype.Component;
@@ -42,7 +52,7 @@ public class CatalogConverter {
             return ProductCategory.valueOf(rawCategory.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new BusinessRuleException(
-                    "Categoria inválida. Valores aceitos: SAVORY_PIZZA, SWEET_PIZZA, DRINK, SIDE, OTHER"
+                    "Categoria inválida. Valores aceitos: SAVORY_PIZZA, SWEET_PIZZA, DRINK, COMBO"
             );
         }
     }
@@ -69,6 +79,7 @@ public class CatalogConverter {
                 .map(item -> BatchSimulationItemInput.builder()
                         .primaryProductId(item.getPrimaryProductId())
                         .secondHalfProductId(item.getSecondHalfProductId())
+                        .productCrustId(item.getProductCrustId())
                         .quantity(item.getQuantity() != null ? item.getQuantity() : 0)
                         .build())
                 .toList();
@@ -85,6 +96,7 @@ public class CatalogConverter {
                 .stockPoolId(base.getStockPoolId())
                 .name(base.getName())
                 .code(base.getCode())
+                .allowCrust(base.isAllowCrust())
                 .active(base.isActive())
                 .items(items)
                 .createdAt(base.getCreatedAt())
@@ -100,6 +112,12 @@ public class CatalogConverter {
         List<RecipeIngredientResponseDTO> recipeItems = details.getRecipeItems().stream()
                 .map(this::toRecipeIngredientResponse)
                 .toList();
+        List<PauseReasonResponseDTO> pauseReasons = (details.getPauseReasons() != null
+                ? details.getPauseReasons()
+                : List.<ProductPauseReason>of())
+                .stream()
+                .map(this::toProductPauseReasonResponse)
+                .toList();
 
         return ProductResponseDTO.builder()
                 .id(product.getId())
@@ -112,10 +130,12 @@ public class CatalogConverter {
                 .imageUrl(product.getImageUrl())
                 .price(product.getPrice())
                 .allowHalfAndHalf(product.isAllowHalfAndHalf())
+                .promotional(product.isPromotional())
                 .available(product.isAvailable())
                 .active(product.isActive())
                 .baseItems(baseItems)
                 .recipeItems(recipeItems)
+                .pauseReasons(pauseReasons)
                 .createdAt(product.getCreatedAt())
                 .updatedAt(product.getUpdatedAt())
                 .build();
@@ -131,6 +151,61 @@ public class CatalogConverter {
                 .imageUrl(product.getImageUrl())
                 .price(product.getPrice())
                 .allowHalfAndHalf(product.isAllowHalfAndHalf())
+                .promotional(product.isPromotional())
+                .build();
+    }
+
+    public ProductCrustResponseDTO toCrustResponse(ProductCrustDetails details) {
+        ProductCrust crust = details.getCrust();
+        List<RecipeIngredientResponseDTO> recipeItems = details.getRecipeItems().stream()
+                .map(this::toCrustRecipeIngredientResponse)
+                .toList();
+        List<PauseReasonResponseDTO> pauseReasons = (details.getPauseReasons() != null
+                ? details.getPauseReasons()
+                : List.<ProductCrustPauseReason>of())
+                .stream()
+                .map(this::toCrustPauseReasonResponse)
+                .toList();
+
+        return ProductCrustResponseDTO.builder()
+                .id(crust.getId())
+                .stockPoolId(crust.getStockPoolId())
+                .productBaseId(crust.getProductBaseId())
+                .name(crust.getName())
+                .sku(crust.getSku())
+                .description(crust.getDescription())
+                .price(crust.getPrice())
+                .available(crust.isAvailable())
+                .active(crust.isActive())
+                .recipeItems(recipeItems)
+                .pauseReasons(pauseReasons)
+                .createdAt(crust.getCreatedAt())
+                .updatedAt(crust.getUpdatedAt())
+                .build();
+    }
+
+    public PublicMenuCrustResponseDTO toPublicCrustResponse(ProductCrust crust) {
+        return PublicMenuCrustResponseDTO.builder()
+                .id(crust.getId())
+                .productBaseId(crust.getProductBaseId())
+                .name(crust.getName())
+                .description(crust.getDescription())
+                .price(crust.getPrice())
+                .build();
+    }
+
+    public StockItemAvailabilityBatchResponseDTO toStockItemAvailabilityBatchResponse(
+            StockItemAvailabilityBatchResult result
+    ) {
+        return StockItemAvailabilityBatchResponseDTO.builder()
+                .stockPoolId(result.getStockPoolId())
+                .stockItemId(result.getStockItemId())
+                .stockItemName(result.getStockItemName())
+                .available(result.isAvailable())
+                .affectedProductIds(result.getAffectedProductIds())
+                .affectedCrustIds(result.getAffectedCrustIds())
+                .stillPausedProductIds(result.getStillPausedProductIds())
+                .stillPausedCrustIds(result.getStillPausedCrustIds())
                 .build();
     }
 
@@ -145,6 +220,8 @@ public class CatalogConverter {
                 .primaryProductName(result.getPrimaryProductName())
                 .secondHalfProductId(result.getSecondHalfProductId())
                 .secondHalfProductName(result.getSecondHalfProductName())
+                .productCrustId(result.getProductCrustId())
+                .productCrustName(result.getProductCrustName())
                 .halfAndHalf(result.isHalfAndHalf())
                 .maxProducibleUnits(result.getMaxProducibleUnits())
                 .bottleneckStockItemIds(result.getBottleneckStockItemIds())
@@ -187,6 +264,39 @@ public class CatalogConverter {
                 .quantity(item.getQuantity())
                 .currentStockQuantity(stockItem.getCurrentQuantity())
                 .stockHealthStatus(stockItem.getHealthStatus())
+                .build();
+    }
+
+    private RecipeIngredientResponseDTO toCrustRecipeIngredientResponse(ProductCrustRecipeItem item) {
+        StockItem stockItem = item.getStockItem();
+        return RecipeIngredientResponseDTO.builder()
+                .stockItemId(item.getStockItemId())
+                .stockItemName(stockItem.getName())
+                .stockItemSku(stockItem.getSku())
+                .unitOfMeasure(stockItem.getUnitOfMeasure())
+                .quantity(item.getQuantity())
+                .currentStockQuantity(stockItem.getCurrentQuantity())
+                .stockHealthStatus(stockItem.getHealthStatus())
+                .build();
+    }
+
+    private PauseReasonResponseDTO toProductPauseReasonResponse(ProductPauseReason reason) {
+        StockItem stockItem = reason.getStockItem();
+        return PauseReasonResponseDTO.builder()
+                .reasonType(reason.getReasonType())
+                .stockItemId(reason.getStockItemId())
+                .stockItemName(stockItem != null ? stockItem.getName() : null)
+                .createdAt(reason.getCreatedAt())
+                .build();
+    }
+
+    private PauseReasonResponseDTO toCrustPauseReasonResponse(ProductCrustPauseReason reason) {
+        StockItem stockItem = reason.getStockItem();
+        return PauseReasonResponseDTO.builder()
+                .reasonType(reason.getReasonType())
+                .stockItemId(reason.getStockItemId())
+                .stockItemName(stockItem != null ? stockItem.getName() : null)
+                .createdAt(reason.getCreatedAt())
                 .build();
     }
 

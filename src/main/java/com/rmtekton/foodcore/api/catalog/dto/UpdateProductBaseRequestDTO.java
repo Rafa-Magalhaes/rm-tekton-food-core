@@ -33,6 +33,9 @@ public class UpdateProductBaseRequestDTO {
     @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
     private String code;
 
+    @Schema(description = "Define se pizzas desta base aceitam borda recheada (opcional; padrão false; bloqueado alterar para false se houver bordas ativas vinculadas)", example = "true")
+    private Boolean allowCrust;
+
     @Schema(description = "Nova composição completa de insumos fixos da base estrutural")
     @NotEmpty(message = "A base estrutural deve possuir pelo menos um insumo vinculado")
     @Size(max = 100, message = "A base estrutural aceita no máximo 100 insumos")
