@@ -41,7 +41,7 @@ public class UpdateProductRequestDTO {
     @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
     private String sku;
 
-    @Schema(description = "Categoria do produto (SAVORY_PIZZA, SWEET_PIZZA, DRINK, SIDE, OTHER)", example = "SAVORY_PIZZA")
+    @Schema(description = "Categoria do produto (SAVORY_PIZZA, SWEET_PIZZA, DRINK, COMBO)", example = "SAVORY_PIZZA")
     @NotBlank(message = "A categoria do produto é obrigatória")
     @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
     private String category;
@@ -62,9 +62,12 @@ public class UpdateProductRequestDTO {
     @Digits(integer = 8, fraction = 2, message = "O preço de venda aceita até 8 dígitos inteiros e 2 casas decimais")
     private BigDecimal price;
 
-    @Schema(description = "Indica se este sabor pode ser combinado em pizzas meio-a-meio", example = "true")
+    @Schema(description = "Indica se este sabor pode ser combinado em pizzas meio-a-meio (bloqueado quando promotional = true)", example = "true")
     @NotNull(message = "Informe se o produto permite montagem meio-a-meio")
     private Boolean allowHalfAndHalf;
+
+    @Schema(description = "Indica se o produto ou combo é promocional/temporário (opcional; padrão false; bloqueia meio-a-meio e borda recheada)", example = "false")
+    private Boolean promotional;
 
     @Schema(description = "Nova ficha técnica completa do produto (substitui integralmente a composição anterior)")
     @NotEmpty(message = "Todo produto deve possuir obrigatoriamente uma ficha técnica com pelo menos um insumo")

@@ -34,13 +34,14 @@ public class ProductService {
     private static final String POOL_NOT_FOUND_MESSAGE = "Centro de estoque não encontrado";
     private static final String BASE_NOT_FOUND_MESSAGE = "Base estrutural não encontrada neste centro de estoque";
     private static final String PRODUCT_NOT_FOUND_MESSAGE = "Produto não encontrado neste centro de estoque";
-    private static final String STORE_NOT_FOUND_MESSAGE = "Loja não encontrada";
     private static final String SKU_CONFLICT_MESSAGE = "Já existe um produto ativo com este SKU neste centro de estoque";
-    private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999.999");
+    private static final String STORE_NOT_FOUND_MESSAGE = "Loja não encontrada";
     private static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
+    private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999.999");
 
     private final ProductRepository productRepository;
     private final ProductRecipeItemRepository productRecipeItemRepository;
+    private final ProductPauseReasonRepository productPauseReasonRepository;
     private final ProductBaseRepository productBaseRepository;
     private final ProductBaseItemRepository productBaseItemRepository;
     private final StockPoolRepository stockPoolRepository;
@@ -60,6 +61,35 @@ public class ProductService {
             boolean allowHalfAndHalf,
             List<RecipeIngredientInput> rawRecipeItems
     ) {
+        return create(
+                stockPoolId,
+                productBaseId,
+                rawName,
+                rawSku,
+                category,
+                rawDescription,
+                rawImageUrl,
+                rawPrice,
+                allowHalfAndHalf,
+                false,
+                rawRecipeItems
+        );
+    }
+
+    @Transactional
+    public ProductDetails create(
+            UUID stockPoolId,
+            UUID productBaseId,
+            String rawName,
+            String rawSku,
+            ProductCategory category,
+            String rawDescription,
+            String rawImageUrl,
+            BigDecimal rawPrice,
+            boolean allowHalfAndHalf,
+            boolean promotional,
+            List<RecipeIngredientInput> rawRecipeItems
+    ) {
         if (stockPoolId == null) {
             throw new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE);
         }
@@ -68,41 +98,39 @@ public class ProductService {
         if (category == null) {
             throw new IllegalArgumentException("A categoria do produto é obrigatória");
         }
+        validateHalfAndHalfRules(category, productBaseId, allowHalfAndHalf, promotional);
+
         String sanitizedDescription = sanitizeOptionalText(rawDescription);
-        String sanitizedImageUrl = sanitizeOptionalImageUrl(rawImageUrl);
-        BigDecimal normalizedPrice = normalizePrice(rawPrice);
-
-        if (allowHalfAndHalf && productBaseId == null) {
-            throw new BusinessRuleException("Produtos que permitem meio-a-meio devem estar vinculados a uma base estrutural");
-        }
-
+        String sanitizedImageUrl = sanitizeOptionalUrl(rawImageUrl);
+        BigDecimal price = normalizePrice(rawPrice);
         Map<UUID, BigDecimal> validatedRecipeItems = validateAndNormalizeIngredients(rawRecipeItems);
 
         StockPool activePool = stockPoolRepository.findByIdAndActiveTrueForUpdate(stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE));
 
-        ProductBase activeBase = null;
-        if (productBaseId != null) {
-            activeBase = productBaseRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productBaseId, activePool.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException(BASE_NOT_FOUND_MESSAGE));
-        }
-
         if (productRepository.existsByStockPoolIdAndSkuAndActiveTrue(activePool.getId(), normalizedSku)) {
             throw new ConflictException(SKU_CONFLICT_MESSAGE);
+        }
+
+        ProductBase lockedBase = null;
+        if (productBaseId != null) {
+            lockedBase = productBaseRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productBaseId, activePool.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException(BASE_NOT_FOUND_MESSAGE));
         }
 
         Map<UUID, StockItem> lockedStockItems = lockAndValidateStockItems(activePool.getId(), validatedRecipeItems.keySet());
 
         Product product = Product.builder()
                 .stockPool(activePool)
-                .productBase(activeBase)
+                .productBase(lockedBase)
                 .name(sanitizedName)
                 .sku(normalizedSku)
                 .category(category)
                 .description(sanitizedDescription)
                 .imageUrl(sanitizedImageUrl)
-                .price(normalizedPrice)
+                .price(price)
                 .allowHalfAndHalf(allowHalfAndHalf)
+                .promotional(promotional)
                 .available(true)
                 .active(true)
                 .build();
@@ -115,14 +143,15 @@ public class ProductService {
         }
 
         List<ProductRecipeItem> persistedRecipe = persistRecipeItems(savedProduct, validatedRecipeItems, lockedStockItems);
-        List<ProductBaseItem> baseItems = activeBase != null
-                ? productBaseItemRepository.findAllWithStockItemByBaseId(activeBase.getId())
+        List<ProductBaseItem> baseItems = lockedBase != null
+                ? productBaseItemRepository.findAllWithStockItemByBaseId(lockedBase.getId())
                 : List.of();
 
         return ProductDetails.builder()
                 .product(savedProduct)
                 .baseItems(baseItems)
                 .recipeItems(persistedRecipe)
+                .pauseReasons(List.of())
                 .build();
     }
 
@@ -135,31 +164,37 @@ public class ProductService {
         }
 
         List<UUID> productIds = products.stream().map(Product::getId).toList();
-        Map<UUID, List<ProductRecipeItem>> recipesByProduct = new HashMap<>();
-        for (ProductRecipeItem item : productRecipeItemRepository.findAllWithStockItemByProductIds(productIds)) {
-            recipesByProduct.computeIfAbsent(item.getProductId(), ignored -> new ArrayList<>()).add(item);
-        }
-
         List<UUID> baseIds = products.stream()
                 .map(Product::getProductBaseId)
                 .filter(id -> id != null)
                 .distinct()
                 .toList();
 
-        Map<UUID, List<ProductBaseItem>> baseItemsByBase = new HashMap<>();
+        Map<UUID, List<ProductRecipeItem>> recipesByProduct = new HashMap<>();
+        for (ProductRecipeItem item : productRecipeItemRepository.findAllWithStockItemByProductIds(productIds)) {
+            recipesByProduct.computeIfAbsent(item.getProductId(), ignored -> new ArrayList<>()).add(item);
+        }
+
+        Map<UUID, List<ProductBaseItem>> itemsByBase = new HashMap<>();
         if (!baseIds.isEmpty()) {
-            for (ProductBaseItem baseItem : productBaseItemRepository.findAllWithStockItemByBaseIds(baseIds)) {
-                baseItemsByBase.computeIfAbsent(baseItem.getProductBaseId(), ignored -> new ArrayList<>()).add(baseItem);
+            for (ProductBaseItem item : productBaseItemRepository.findAllWithStockItemByBaseIds(baseIds)) {
+                itemsByBase.computeIfAbsent(item.getProductBaseId(), ignored -> new ArrayList<>()).add(item);
             }
+        }
+
+        Map<UUID, List<ProductPauseReason>> reasonsByProduct = new HashMap<>();
+        for (ProductPauseReason reason : productPauseReasonRepository.findAllWithStockItemByProductIds(productIds)) {
+            reasonsByProduct.computeIfAbsent(reason.getProductId(), ignored -> new ArrayList<>()).add(reason);
         }
 
         return products.stream()
                 .map(product -> ProductDetails.builder()
                         .product(product)
                         .baseItems(product.getProductBaseId() != null
-                                ? baseItemsByBase.getOrDefault(product.getProductBaseId(), List.of())
+                                ? itemsByBase.getOrDefault(product.getProductBaseId(), List.of())
                                 : List.of())
                         .recipeItems(recipesByProduct.getOrDefault(product.getId(), List.of()))
+                        .pauseReasons(reasonsByProduct.getOrDefault(product.getId(), List.of()))
                         .build())
                 .toList();
     }
@@ -172,15 +207,17 @@ public class ProductService {
         Product product = productRepository.findByIdAndStockPoolIdAndActiveTrue(productId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(PRODUCT_NOT_FOUND_MESSAGE));
 
-        List<ProductRecipeItem> recipeItems = productRecipeItemRepository.findAllWithStockItemByProductId(product.getId());
         List<ProductBaseItem> baseItems = product.getProductBaseId() != null
                 ? productBaseItemRepository.findAllWithStockItemByBaseId(product.getProductBaseId())
                 : List.of();
+        List<ProductRecipeItem> recipeItems = productRecipeItemRepository.findAllWithStockItemByProductId(product.getId());
+        List<ProductPauseReason> pauseReasons = productPauseReasonRepository.findAllWithStockItemByProductId(product.getId());
 
         return ProductDetails.builder()
                 .product(product)
                 .baseItems(baseItems)
                 .recipeItems(recipeItems)
+                .pauseReasons(pauseReasons)
                 .build();
     }
 
@@ -190,14 +227,10 @@ public class ProductService {
             throw new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE);
         }
         String normalizedCode = rawStoreCode.trim().toUpperCase(Locale.ROOT);
-        Store store = storeRepository.findAllByActiveTrueOrderByNameAsc().stream()
-                .filter(s -> normalizedCode.equals(s.getCode()))
-                .findFirst()
+        Store store = storeRepository.findByCodeAndActiveTrue(normalizedCode)
                 .orElseThrow(() -> new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE));
 
-        return productRepository.findAllByStockPoolIdAndActiveTrueAndAvailableTrueOrderByCategoryAscNameAsc(
-                store.getStockPoolId()
-        );
+        return productRepository.findAllByStockPoolIdAndActiveTrueAndAvailableTrueOrderByCategoryAscNameAsc(store.getStockPoolId());
     }
 
     @Transactional
@@ -214,6 +247,37 @@ public class ProductService {
             boolean allowHalfAndHalf,
             List<RecipeIngredientInput> rawRecipeItems
     ) {
+        return update(
+                stockPoolId,
+                productId,
+                productBaseId,
+                rawName,
+                rawSku,
+                category,
+                rawDescription,
+                rawImageUrl,
+                rawPrice,
+                allowHalfAndHalf,
+                false,
+                rawRecipeItems
+        );
+    }
+
+    @Transactional
+    public ProductDetails update(
+            UUID stockPoolId,
+            UUID productId,
+            UUID productBaseId,
+            String rawName,
+            String rawSku,
+            ProductCategory category,
+            String rawDescription,
+            String rawImageUrl,
+            BigDecimal rawPrice,
+            boolean allowHalfAndHalf,
+            boolean promotional,
+            List<RecipeIngredientInput> rawRecipeItems
+    ) {
         if (stockPoolId == null || productId == null) {
             throw new ResourceNotFoundException(PRODUCT_NOT_FOUND_MESSAGE);
         }
@@ -222,42 +286,39 @@ public class ProductService {
         if (category == null) {
             throw new IllegalArgumentException("A categoria do produto é obrigatória");
         }
+        validateHalfAndHalfRules(category, productBaseId, allowHalfAndHalf, promotional);
+
         String sanitizedDescription = sanitizeOptionalText(rawDescription);
-        String sanitizedImageUrl = sanitizeOptionalImageUrl(rawImageUrl);
-        BigDecimal normalizedPrice = normalizePrice(rawPrice);
-
-        if (allowHalfAndHalf && productBaseId == null) {
-            throw new BusinessRuleException("Produtos que permitem meio-a-meio devem estar vinculados a uma base estrutural");
-        }
-
+        String sanitizedImageUrl = sanitizeOptionalUrl(rawImageUrl);
+        BigDecimal price = normalizePrice(rawPrice);
         Map<UUID, BigDecimal> validatedRecipeItems = validateAndNormalizeIngredients(rawRecipeItems);
 
         Product lockedProduct = productRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(PRODUCT_NOT_FOUND_MESSAGE));
 
-        ProductBase activeBase = null;
-        if (productBaseId != null) {
-            activeBase = productBaseRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productBaseId, stockPoolId)
-                    .orElseThrow(() -> new ResourceNotFoundException(BASE_NOT_FOUND_MESSAGE));
-        }
-
         if (productRepository.existsAnotherActiveByPoolAndSku(stockPoolId, normalizedSku, lockedProduct.getId())) {
             throw new ConflictException(SKU_CONFLICT_MESSAGE);
+        }
+
+        ProductBase lockedBase = null;
+        if (productBaseId != null) {
+            lockedBase = productBaseRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productBaseId, stockPoolId)
+                    .orElseThrow(() -> new ResourceNotFoundException(BASE_NOT_FOUND_MESSAGE));
         }
 
         Map<UUID, StockItem> lockedStockItems = lockAndValidateStockItems(stockPoolId, validatedRecipeItems.keySet());
 
         lockedProduct.updateDetails(
-                activeBase,
+                lockedBase,
                 sanitizedName,
                 normalizedSku,
                 category,
                 sanitizedDescription,
                 sanitizedImageUrl,
-                normalizedPrice,
-                allowHalfAndHalf
+                price,
+                allowHalfAndHalf,
+                promotional
         );
-
         try {
             productRepository.saveAndFlush(lockedProduct);
         } catch (DataIntegrityViolationException ex) {
@@ -266,14 +327,16 @@ public class ProductService {
 
         productRecipeItemRepository.deleteAllByProductId(lockedProduct.getId());
         List<ProductRecipeItem> persistedRecipe = persistRecipeItems(lockedProduct, validatedRecipeItems, lockedStockItems);
-        List<ProductBaseItem> baseItems = activeBase != null
-                ? productBaseItemRepository.findAllWithStockItemByBaseId(activeBase.getId())
+        List<ProductBaseItem> baseItems = lockedBase != null
+                ? productBaseItemRepository.findAllWithStockItemByBaseId(lockedBase.getId())
                 : List.of();
+        List<ProductPauseReason> pauseReasons = productPauseReasonRepository.findAllWithStockItemByProductId(lockedProduct.getId());
 
         return ProductDetails.builder()
                 .product(lockedProduct)
                 .baseItems(baseItems)
                 .recipeItems(persistedRecipe)
+                .pauseReasons(pauseReasons)
                 .build();
     }
 
@@ -285,8 +348,23 @@ public class ProductService {
         Product lockedProduct = productRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(PRODUCT_NOT_FOUND_MESSAGE));
 
-        lockedProduct.changeAvailability(available);
-        return productRepository.save(lockedProduct);
+        if (!available) {
+            if (!productPauseReasonRepository.existsByProductIdAndReasonType(lockedProduct.getId(), PauseReasonType.MANUAL)) {
+                ProductPauseReason manualReason = ProductPauseReason.builder()
+                        .product(lockedProduct)
+                        .reasonType(PauseReasonType.MANUAL)
+                        .stockItem(null)
+                        .build();
+                productPauseReasonRepository.saveAndFlush(manualReason);
+            }
+            lockedProduct.changeAvailability(false);
+        } else {
+            // Despausa individual é soberana: limpa todas as travas apenas deste produto
+            productPauseReasonRepository.deleteAllByProductId(lockedProduct.getId());
+            lockedProduct.changeAvailability(true);
+        }
+
+        return productRepository.saveAndFlush(lockedProduct);
     }
 
     @Transactional
@@ -297,16 +375,34 @@ public class ProductService {
         Product lockedProduct = productRepository.findByIdAndStockPoolIdAndActiveTrueForUpdate(productId, stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(PRODUCT_NOT_FOUND_MESSAGE));
 
+        productPauseReasonRepository.deleteAllByProductId(lockedProduct.getId());
         lockedProduct.deactivate();
         productRepository.save(lockedProduct);
     }
 
+    private void validateHalfAndHalfRules(
+            ProductCategory category,
+            UUID productBaseId,
+            boolean allowHalfAndHalf,
+            boolean promotional
+    ) {
+        if (promotional && allowHalfAndHalf) {
+            throw new BusinessRuleException("Produtos promocionais não permitem montagem meio-a-meio");
+        }
+        if (allowHalfAndHalf && productBaseId == null) {
+            throw new BusinessRuleException("Produtos que permitem montagem meio-a-meio precisam estar vinculados a uma base estrutural");
+        }
+        if (allowHalfAndHalf && category != ProductCategory.SAVORY_PIZZA && category != ProductCategory.SWEET_PIZZA) {
+            throw new BusinessRuleException("Apenas pizzas podem permitir montagem meio-a-meio");
+        }
+    }
+
     private List<ProductRecipeItem> persistRecipeItems(
             Product product,
-            Map<UUID, BigDecimal> validatedRecipeItems,
+            Map<UUID, BigDecimal> validatedItems,
             Map<UUID, StockItem> lockedStockItems
     ) {
-        List<ProductRecipeItem> entities = validatedRecipeItems.entrySet().stream()
+        List<ProductRecipeItem> entities = validatedItems.entrySet().stream()
                 .map(entry -> ProductRecipeItem.builder()
                         .product(product)
                         .stockItem(lockedStockItems.get(entry.getKey()))
@@ -321,7 +417,6 @@ public class ProductService {
     }
 
     private Map<UUID, StockItem> lockAndValidateStockItems(UUID stockPoolId, Set<UUID> stockItemIds) {
-        // Ordenação determinística por UUID evita deadlocks sob criação/atualização concorrente de receitas
         List<UUID> sortedIds = stockItemIds.stream().sorted().toList();
         Map<UUID, StockItem> lockedMap = new LinkedHashMap<>();
         for (UUID stockItemId : sortedIds) {
@@ -344,7 +439,7 @@ public class ProductService {
 
         for (RecipeIngredientInput input : rawItems) {
             if (input == null || input.getStockItemId() == null) {
-                throw new BusinessRuleException("Todos os itens da ficha técnica devem informar um stockItemId válido");
+                throw new BusinessRuleException("Todos os insumos da ficha técnica devem informar um stockItemId válido");
             }
             if (!seenIds.add(input.getStockItemId())) {
                 throw new BusinessRuleException("Não é permitido informar o mesmo insumo mais de uma vez na ficha técnica");
@@ -353,22 +448,6 @@ public class ProductService {
             normalized.put(input.getStockItemId(), qty);
         }
         return normalized;
-    }
-
-    private BigDecimal normalizePositiveQuantity(BigDecimal rawQuantity) {
-        if (rawQuantity == null) {
-            throw new BusinessRuleException("A quantidade de cada insumo na ficha técnica é obrigatória");
-        }
-        if (rawQuantity.stripTrailingZeros().scale() > 3) {
-            throw new BusinessRuleException("A quantidade do insumo aceita no máximo 3 casas decimais");
-        }
-        if (rawQuantity.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessRuleException("A quantidade de cada insumo na ficha técnica deve ser maior que zero");
-        }
-        if (rawQuantity.compareTo(MAX_QUANTITY) > 0) {
-            throw new BusinessRuleException("A quantidade do insumo excede o limite suportado");
-        }
-        return rawQuantity.setScale(3, RoundingMode.UNNECESSARY);
     }
 
     private BigDecimal normalizePrice(BigDecimal rawPrice) {
@@ -387,16 +466,20 @@ public class ProductService {
         return rawPrice.setScale(2, RoundingMode.UNNECESSARY);
     }
 
-    private String sanitizeOptionalImageUrl(String rawImageUrl) {
-        if (rawImageUrl == null || rawImageUrl.isBlank()) {
-            return null;
+    private BigDecimal normalizePositiveQuantity(BigDecimal rawQuantity) {
+        if (rawQuantity == null) {
+            throw new BusinessRuleException("A quantidade de cada insumo na ficha técnica é obrigatória");
         }
-        String trimmed = rawImageUrl.trim();
-        String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            throw new BusinessRuleException("A URL da imagem deve iniciar com http:// ou https://");
+        if (rawQuantity.stripTrailingZeros().scale() > 3) {
+            throw new BusinessRuleException("A quantidade do insumo aceita no máximo 3 casas decimais");
         }
-        return trimmed;
+        if (rawQuantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("A quantidade de cada insumo na ficha técnica deve ser maior que zero");
+        }
+        if (rawQuantity.compareTo(MAX_QUANTITY) > 0) {
+            throw new BusinessRuleException("A quantidade do insumo excede o limite suportado");
+        }
+        return rawQuantity.setScale(3, RoundingMode.UNNECESSARY);
     }
 
     private void ensurePoolExists(UUID stockPoolId) {
@@ -417,6 +500,18 @@ public class ProductService {
             return null;
         }
         return rawValue.trim();
+    }
+
+    private String sanitizeOptionalUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return null;
+        }
+        String trimmed = rawUrl.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            throw new BusinessRuleException("A URL da imagem deve iniciar com http:// ou https://");
+        }
+        return trimmed;
     }
 
     private String normalizeSku(String rawSku) {

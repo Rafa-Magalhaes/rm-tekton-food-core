@@ -15,6 +15,7 @@ public class ProductBaseResponseDTO {
     private final UUID stockPoolId;
     private final String name;
     private final String code;
+    private final boolean allowCrust;
     private final boolean active;
     private final List<RecipeIngredientResponseDTO> items;
     private final OffsetDateTime createdAt;

@@ -23,10 +23,12 @@ public class ProductResponseDTO {
     private final String imageUrl;
     private final BigDecimal price;
     private final boolean allowHalfAndHalf;
+    private final boolean promotional;
     private final boolean available;
     private final boolean active;
     private final List<RecipeIngredientResponseDTO> baseItems;
     private final List<RecipeIngredientResponseDTO> recipeItems;
+    private final List<PauseReasonResponseDTO> pauseReasons;
     private final OffsetDateTime createdAt;
     private final OffsetDateTime updatedAt;
 }

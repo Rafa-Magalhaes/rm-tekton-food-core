@@ -12,4 +12,7 @@ public class ProductDetails {
     private final Product product;
     private final List<ProductBaseItem> baseItems;
     private final List<ProductRecipeItem> recipeItems;
+
+    @Builder.Default
+    private final List<ProductPauseReason> pauseReasons = List.of();
 }

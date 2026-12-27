@@ -1,6 +1,7 @@
 package com.rmtekton.foodcore.domain.stock;
 
 import com.rmtekton.foodcore.domain.catalog.ProductBaseItemRepository;
+import com.rmtekton.foodcore.domain.catalog.ProductCrustRecipeItemRepository;
 import com.rmtekton.foodcore.domain.catalog.ProductRecipeItemRepository;
 import com.rmtekton.foodcore.domain.exception.BusinessRuleException;
 import com.rmtekton.foodcore.domain.exception.ConflictException;
@@ -30,6 +31,7 @@ public class StockItemService {
     private final StockPoolRepository stockPoolRepository;
     private final ProductBaseItemRepository productBaseItemRepository;
     private final ProductRecipeItemRepository productRecipeItemRepository;
+    private final ProductCrustRecipeItemRepository productCrustRecipeItemRepository;
 
     @Transactional
     public StockItem create(
@@ -166,6 +168,10 @@ public class StockItemService {
 
         if (productRecipeItemRepository.existsActiveProductUsingStockItem(lockedItem.getId())) {
             throw new BusinessRuleException("Não é possível desativar este insumo pois ele está vinculado à ficha técnica de produtos ativos");
+        }
+
+        if (productCrustRecipeItemRepository.existsActiveCrustUsingStockItem(lockedItem.getId())) {
+            throw new BusinessRuleException("Não é possível desativar este insumo pois ele está vinculado à ficha técnica de bordas ativas");
         }
 
         lockedItem.deactivate();

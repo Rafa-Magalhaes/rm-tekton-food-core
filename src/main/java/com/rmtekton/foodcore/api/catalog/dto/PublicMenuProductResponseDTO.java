@@ -19,4 +19,5 @@ public class PublicMenuProductResponseDTO {
     private final String imageUrl;
     private final BigDecimal price;
     private final boolean allowHalfAndHalf;
+    private final boolean promotional;
 }

@@ -35,7 +35,7 @@ public class ProductBaseController {
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Criar base estrutural", description = "Cadastra uma base estrutural com insumos fixos consumidos a 100% (exclusivo ADMIN).")
+    @Operation(summary = "Criar base estrutural", description = "Cadastra uma base estrutural com insumos fixos consumidos a 100% e flag opcional allowCrust (exclusivo ADMIN).")
     public ResponseEntity<ProductBaseResponseDTO> create(
             @PathVariable UUID poolId,
             @Valid @RequestBody CreateProductBaseRequestDTO request
@@ -44,6 +44,7 @@ public class ProductBaseController {
                 poolId,
                 request.getName(),
                 request.getCode(),
+                Boolean.TRUE.equals(request.getAllowCrust()),
                 catalogConverter.toIngredientInputs(request.getItems())
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(catalogConverter.toBaseResponse(created));
@@ -72,7 +73,7 @@ public class ProductBaseController {
 
     @PatchMapping("/{baseId}")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Atualizar base estrutural", description = "Atualiza nome, código e composição completa de insumos fixos da base (exclusivo ADMIN).")
+    @Operation(summary = "Atualizar base estrutural", description = "Atualiza nome, código, flag allowCrust e composição completa de insumos fixos da base (exclusivo ADMIN).")
     public ResponseEntity<ProductBaseResponseDTO> update(
             @PathVariable UUID poolId,
             @PathVariable UUID baseId,
@@ -83,6 +84,7 @@ public class ProductBaseController {
                 baseId,
                 request.getName(),
                 request.getCode(),
+                Boolean.TRUE.equals(request.getAllowCrust()),
                 catalogConverter.toIngredientInputs(request.getItems())
         );
         return ResponseEntity.ok(catalogConverter.toBaseResponse(updated));
@@ -90,7 +92,7 @@ public class ProductBaseController {
 
     @DeleteMapping("/{baseId}")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Desativar base estrutural", description = "Executa Soft Delete na base caso não existam produtos ativos vinculados (exclusivo ADMIN).")
+    @Operation(summary = "Desativar base estrutural", description = "Executa Soft Delete na base caso não existam produtos ou bordas ativas vinculados (exclusivo ADMIN).")
     public ResponseEntity<Void> deactivate(
             @PathVariable UUID poolId,
             @PathVariable UUID baseId

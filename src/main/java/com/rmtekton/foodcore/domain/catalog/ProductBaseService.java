@@ -37,6 +37,7 @@ public class ProductBaseService {
     private final ProductBaseRepository productBaseRepository;
     private final ProductBaseItemRepository productBaseItemRepository;
     private final ProductRepository productRepository;
+    private final ProductCrustRepository productCrustRepository;
     private final StockPoolRepository stockPoolRepository;
     private final StockItemRepository stockItemRepository;
 
@@ -45,6 +46,17 @@ public class ProductBaseService {
             UUID stockPoolId,
             String rawName,
             String rawCode,
+            List<RecipeIngredientInput> rawItems
+    ) {
+        return create(stockPoolId, rawName, rawCode, false, rawItems);
+    }
+
+    @Transactional
+    public ProductBaseDetails create(
+            UUID stockPoolId,
+            String rawName,
+            String rawCode,
+            boolean allowCrust,
             List<RecipeIngredientInput> rawItems
     ) {
         if (stockPoolId == null) {
@@ -67,6 +79,7 @@ public class ProductBaseService {
                 .stockPool(activePool)
                 .name(sanitizedName)
                 .code(normalizedCode)
+                .allowCrust(allowCrust)
                 .active(true)
                 .build();
 
@@ -129,6 +142,18 @@ public class ProductBaseService {
             String rawCode,
             List<RecipeIngredientInput> rawItems
     ) {
+        return update(stockPoolId, baseId, rawName, rawCode, false, rawItems);
+    }
+
+    @Transactional
+    public ProductBaseDetails update(
+            UUID stockPoolId,
+            UUID baseId,
+            String rawName,
+            String rawCode,
+            boolean allowCrust,
+            List<RecipeIngredientInput> rawItems
+    ) {
         if (stockPoolId == null || baseId == null) {
             throw new ResourceNotFoundException(BASE_NOT_FOUND_MESSAGE);
         }
@@ -143,9 +168,13 @@ public class ProductBaseService {
             throw new ConflictException(BASE_CODE_CONFLICT_MESSAGE);
         }
 
+        if (!allowCrust && productCrustRepository.existsByProductBaseIdAndActiveTrue(lockedBase.getId())) {
+            throw new BusinessRuleException("Não é possível desabilitar bordas nesta base estrutural pois existem bordas ativas vinculadas");
+        }
+
         Map<UUID, StockItem> lockedStockItems = lockAndValidateStockItems(stockPoolId, validatedItems.keySet());
 
-        lockedBase.updateDetails(sanitizedName, normalizedCode);
+        lockedBase.updateDetails(sanitizedName, normalizedCode, allowCrust);
         try {
             productBaseRepository.saveAndFlush(lockedBase);
         } catch (DataIntegrityViolationException ex) {
@@ -171,6 +200,10 @@ public class ProductBaseService {
 
         if (productRepository.existsByProductBaseIdAndActiveTrue(lockedBase.getId())) {
             throw new BusinessRuleException("Não é possível desativar uma base estrutural que possui produtos ativos vinculados");
+        }
+
+        if (productCrustRepository.existsByProductBaseIdAndActiveTrue(lockedBase.getId())) {
+            throw new BusinessRuleException("Não é possível desativar uma base estrutural que possui bordas ativas vinculadas");
         }
 
         lockedBase.deactivate();

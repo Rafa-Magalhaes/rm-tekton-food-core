@@ -15,6 +15,8 @@ public class ProductCapacityResult {
     private final String primaryProductName;
     private final UUID secondHalfProductId;
     private final String secondHalfProductName;
+    private final UUID productCrustId;
+    private final String productCrustName;
     private final boolean halfAndHalf;
     private final long maxProducibleUnits;
     private final List<UUID> bottleneckStockItemIds;

@@ -27,4 +27,6 @@ public interface StoreRepository extends JpaRepository<Store, UUID> {
     List<Store> findAllByStockPoolIdAndActiveTrueOrderByNameAsc(UUID stockPoolId);
 
     Optional<Store> findByIdAndActiveTrue(UUID id);
+
+    Optional<Store> findByCodeAndActiveTrue(String code);
 }

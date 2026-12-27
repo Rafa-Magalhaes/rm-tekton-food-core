@@ -19,12 +19,15 @@ import java.util.UUID;
 @AllArgsConstructor
 public class BatchSimulationItemRequestDTO {
 
-    @Schema(description = "UUID do produto principal (pizza inteira, primeiro sabor da meio-a-meio, bebida ou porção)")
+    @Schema(description = "UUID do produto principal (pizza inteira, primeiro sabor da meio-a-meio, bebida ou combo)")
     @NotNull(message = "O produto principal é obrigatório")
     private UUID primaryProductId;
 
     @Schema(description = "UUID opcional do segundo sabor (preencher apenas quando o item simulado for uma pizza meio-a-meio)")
     private UUID secondHalfProductId;
+
+    @Schema(description = "UUID opcional da borda recheada (aceito apenas para pizzas não promocionais vinculadas a uma base com allowCrust = true)")
+    private UUID productCrustId;
 
     @Schema(description = "Quantidade inteira de unidades a simular (entre 1 e 10000)", example = "10")
     @NotNull(message = "A quantidade é obrigatória")

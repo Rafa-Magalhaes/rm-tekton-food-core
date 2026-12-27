@@ -38,4 +38,27 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
             @Param("productId") UUID productId,
             @Param("poolId") UUID poolId
     );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p " +
+            "WHERE p.stockPoolId = :poolId AND p.active = true " +
+            "AND (" +
+            "  EXISTS (SELECT 1 FROM ProductRecipeItem pri WHERE pri.productId = p.id AND pri.stockItemId = :stockItemId) " +
+            "  OR (p.productBaseId IS NOT NULL AND EXISTS (SELECT 1 FROM ProductBaseItem pbi WHERE pbi.productBaseId = p.productBaseId AND pbi.stockItemId = :stockItemId))" +
+            ") " +
+            "ORDER BY p.id ASC")
+    List<Product> findAllActiveUsingStockItemForUpdate(
+            @Param("poolId") UUID poolId,
+            @Param("stockItemId") UUID stockItemId
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p " +
+            "WHERE p.stockPoolId = :poolId AND p.active = true " +
+            "AND EXISTS (SELECT 1 FROM ProductPauseReason ppr WHERE ppr.productId = p.id AND ppr.stockItemId = :stockItemId) " +
+            "ORDER BY p.id ASC")
+    List<Product> findAllActivePausedByStockItemForUpdate(
+            @Param("poolId") UUID poolId,
+            @Param("stockItemId") UUID stockItemId
+    );
 }
