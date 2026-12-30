@@ -5,19 +5,18 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.util.UUID;
 
 @Getter
-@Setter
 @Builder
 @NoArgsConstructor
-@AllArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class UpdateStoreRequestDTO {
 
     @Schema(description = "Novo nome comercial da loja/marca", example = "Bella Pizza Matriz")
@@ -35,4 +34,9 @@ public class UpdateStoreRequestDTO {
     @Schema(description = "Identificador UUID do centro de estoque (StockPool) vinculado")
     @NotNull(message = "O centro de estoque é obrigatório")
     private UUID stockPoolId;
+
+    @Schema(description = "URL opcional da loja no iFood para redirecionamento fora da área de entrega (http:// ou https://)", example = "https://www.ifood.com.br/delivery/recife-pe/bella-pizza")
+    @Size(max = 500, message = "A URL da loja no iFood deve ter no máximo 500 caracteres")
+    @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
+    private String ifoodStoreUrl;
 }

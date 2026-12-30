@@ -12,6 +12,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import com.rmtekton.foodcore.infrastructure.config.TimeConfig;
+import java.time.Clock;
 
 import java.util.concurrent.TimeUnit;
 
@@ -41,7 +43,7 @@ class RateLimitFilterTest {
         properties = new RateLimitProperties();
         properties.setEnabled(true);
         properties.setTrustProxyHeaders(false);
-        errorWriter = new SecurityErrorResponseWriter();
+        errorWriter = new SecurityErrorResponseWriter(Clock.system(TimeConfig.BUSINESS_ZONE_ID));
         filter = new RateLimitFilter(rateLimiter, properties, errorWriter);
     }
 

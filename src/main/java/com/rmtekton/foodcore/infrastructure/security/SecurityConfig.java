@@ -71,11 +71,14 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/users").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/public/stores/*/menu").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/public/stores/*/crusts").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/public/stores/*/orders").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/public/orders/*").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/public/orders/*/cancellation-request").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/payments/*").permitAll()
                         .requestMatchers(
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
@@ -96,7 +99,7 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(securityProperties.getCors().getAllowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Content-Type", "Accept", "Origin", "X-Requested-With"));
+        config.setAllowedHeaders(List.of("Content-Type", "Accept", "Origin", "X-Requested-With", "Idempotency-Key"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

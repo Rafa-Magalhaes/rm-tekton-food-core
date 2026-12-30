@@ -18,6 +18,8 @@ import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import com.rmtekton.foodcore.infrastructure.config.TimeConfig;
+import java.time.Clock;
 
 import java.lang.reflect.Method;
 import java.time.OffsetDateTime;
@@ -34,7 +36,7 @@ class GlobalExceptionHandlerTest {
 
     @BeforeEach
     void setUp() throws NoSuchMethodException {
-        handler = new GlobalExceptionHandler();
+        handler = new GlobalExceptionHandler(Clock.system(TimeConfig.BUSINESS_ZONE_ID));
         request = new MockHttpServletRequest("POST", "/api/v1/stores");
         Method dummyMethod = DummyController.class.getDeclaredMethod("handle", String.class);
         dummyMethodParameter = new MethodParameter(dummyMethod, 0);
@@ -132,6 +134,23 @@ class GlobalExceptionHandlerTest {
             assertThat(response.getBody().getStatus()).isEqualTo(401);
             assertThat(response.getBody().getError()).isEqualTo("Não autorizado");
             assertThat(response.getBody().getMessage()).isEqualTo("E-mail ou senha inválidos");
+        }
+
+        @Test
+        @DisplayName("Deve retornar 400 quando IllegalArgumentException for lançada")
+        void shouldReturn400WhenIllegalArgumentOccurs() {
+            IllegalArgumentException ex = new IllegalArgumentException("  O código da loja é obrigatório  ");
+
+            ResponseEntity<ErrorResponseDTO> response = handler.handleIllegalArgument(ex, request);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(response.getBody()).isNotNull();
+            assertThat(response.getBody().getStatus()).isEqualTo(400);
+            assertThat(response.getBody().getError()).isEqualTo("Requisição inválida");
+            assertThat(response.getBody().getMessage()).isEqualTo("O código da loja é obrigatório");
+            assertThat(response.getBody().getTimestamp().getOffset()).isEqualTo(
+                    TimeConfig.BUSINESS_ZONE_ID.getRules().getOffset(response.getBody().getTimestamp().toInstant())
+            );
         }
     }
 

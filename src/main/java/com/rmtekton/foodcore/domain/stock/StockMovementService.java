@@ -5,13 +5,16 @@ import com.rmtekton.foodcore.domain.exception.ResourceNotFoundException;
 import com.rmtekton.foodcore.domain.store.Store;
 import com.rmtekton.foodcore.domain.store.StoreRepository;
 import com.rmtekton.foodcore.domain.user.UserRepository;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -28,6 +31,7 @@ public class StockMovementService {
     private final StockMovementRepository stockMovementRepository;
     private final StoreRepository storeRepository;
     private final UserRepository userRepository;
+    private final EntityManager entityManager;
 
     @Transactional
     public StockMovement registerMovement(
@@ -68,7 +72,7 @@ public class StockMovementService {
             throw new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE);
         }
         if (movementType == null) {
-            throw new IllegalArgumentException("O tipo de movimentação é obrigatório");
+            throw new BusinessRuleException("O tipo de movimentação é obrigatório");
         }
         String sanitizedReason = sanitizeRequiredReason(rawReason);
 
@@ -88,9 +92,7 @@ public class StockMovementService {
 
         UUID validatedStoreId = validateStoreAssociation(stockPoolId, storeId, movementType);
 
-        StockItem lockedItem = stockItemRepository
-                .findByIdAndStockPoolIdAndActiveTrueForUpdate(stockItemId, stockPoolId)
-                .orElseThrow(() -> new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE));
+        StockItem lockedItem = lockAndRefreshStockItem(stockPoolId, stockItemId);
 
         BigDecimal signedDelta;
         String finalReason = sanitizedReason;
@@ -126,31 +128,16 @@ public class StockMovementService {
             signedDelta = precomputedDirectDelta;
         }
 
-        BigDecimal balanceBefore = lockedItem.getCurrentQuantity().setScale(3, RoundingMode.UNNECESSARY);
-        BigDecimal balanceAfter = balanceBefore.add(signedDelta).setScale(3, RoundingMode.UNNECESSARY);
-
-        if (balanceAfter.abs().compareTo(MAX_MAGNITUDE) > 0) {
-            throw new BusinessRuleException("O saldo resultante excede o limite numérico suportado");
-        }
-
-        lockedItem.applyBalance(balanceAfter);
-        stockItemRepository.save(lockedItem);
-
-        StockMovement movement = StockMovement.builder()
-                .stockPoolId(stockPoolId)
-                .stockItemId(lockedItem.getId())
-                .storeId(validatedStoreId)
-                .performedByUserId(performedByUserId)
-                .stockItemNameSnapshot(lockedItem.getName())
-                .unitOfMeasureSnapshot(lockedItem.getUnitOfMeasure())
-                .movementType(movementType)
-                .quantityDelta(signedDelta)
-                .balanceBefore(balanceBefore)
-                .balanceAfter(balanceAfter)
-                .reason(finalReason)
-                .build();
-
-        return stockMovementRepository.save(movement);
+        return applyAndSaveMovement(
+                lockedItem,
+                stockPoolId,
+                validatedStoreId,
+                null,
+                performedByUserId,
+                movementType,
+                signedDelta,
+                finalReason
+        );
     }
 
     @Transactional
@@ -178,6 +165,66 @@ public class StockMovementService {
         );
     }
 
+    @Transactional
+    public List<StockMovement> deductConsolidatedForOrder(
+            UUID stockPoolId,
+            UUID storeId,
+            UUID orderId,
+            UUID performedByUserId,
+            StockMovementType movementType,
+            Map<UUID, BigDecimal> consolidatedQuantitiesByStockItemId,
+            String rawReason
+    ) {
+        if (stockPoolId == null || storeId == null || orderId == null) {
+            throw new BusinessRuleException("Centro de estoque, loja e pedido são obrigatórios para baixa consolidada");
+        }
+        if (movementType != StockMovementType.SALE_DEDUCTION && movementType != StockMovementType.COURTESY) {
+            throw new BusinessRuleException("Baixa consolidada de pedido aceita apenas SALE_DEDUCTION ou COURTESY");
+        }
+        if (consolidatedQuantitiesByStockItemId == null || consolidatedQuantitiesByStockItemId.isEmpty()) {
+            throw new BusinessRuleException("Informe ao menos um insumo para efetuar a baixa consolidada do pedido");
+        }
+
+        String sanitizedReason = sanitizeRequiredReason(rawReason);
+
+        for (Map.Entry<UUID, BigDecimal> entry : consolidatedQuantitiesByStockItemId.entrySet()) {
+            if (entry.getKey() == null) {
+                throw new BusinessRuleException("Todos os insumos da baixa consolidada devem informar um identificador válido");
+            }
+            resolveSignedDelta(movementType, entry.getValue());
+        }
+
+        if (performedByUserId == null || userRepository.findByIdAndActiveTrue(performedByUserId).isEmpty()) {
+            throw new ResourceNotFoundException(USER_NOT_FOUND_MESSAGE);
+        }
+
+        UUID validatedStoreId = validateStoreAssociation(stockPoolId, storeId, movementType);
+
+        // Ordenação determinística por UUID antes de adquirir PESSIMISTIC_WRITE: elimina risco de deadlock
+        List<UUID> sortedStockItemIds = consolidatedQuantitiesByStockItemId.keySet().stream()
+                .sorted()
+                .toList();
+
+        List<StockMovement> movements = new ArrayList<>(sortedStockItemIds.size());
+        for (UUID stockItemId : sortedStockItemIds) {
+            BigDecimal signedDelta = resolveSignedDelta(movementType, consolidatedQuantitiesByStockItemId.get(stockItemId));
+            StockItem lockedItem = lockAndRefreshStockItem(stockPoolId, stockItemId);
+
+            StockMovement saved = applyAndSaveMovement(
+                    lockedItem,
+                    stockPoolId,
+                    validatedStoreId,
+                    orderId,
+                    performedByUserId,
+                    movementType,
+                    signedDelta,
+                    sanitizedReason
+            );
+            movements.add(saved);
+        }
+        return movements;
+    }
+
     @Transactional(readOnly = true)
     public List<StockMovement> findItemHistory(UUID stockPoolId, UUID stockItemId) {
         if (stockPoolId == null || stockItemId == null) {
@@ -187,6 +234,54 @@ public class StockMovementService {
             throw new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE);
         }
         return stockMovementRepository.findAllByStockItemIdAndStockPoolIdOrderByCreatedAtDesc(stockItemId, stockPoolId);
+    }
+
+    private StockItem lockAndRefreshStockItem(UUID stockPoolId, UUID stockItemId) {
+        StockItem lockedItem = stockItemRepository
+                .findByIdAndStockPoolIdAndActiveTrueForUpdate(stockItemId, stockPoolId)
+                .orElseThrow(() -> new ResourceNotFoundException(ITEM_NOT_FOUND_MESSAGE));
+        // Recarrega o saldo real confirmado no PostgreSQL após adquirir FOR UPDATE,
+        // eliminando leitura obsoleta do cache L1 do Hibernate quando o insumo já foi lido na mesma transação
+        entityManager.refresh(lockedItem);
+        return lockedItem;
+    }
+
+    private StockMovement applyAndSaveMovement(
+            StockItem lockedItem,
+            UUID stockPoolId,
+            UUID validatedStoreId,
+            UUID orderId,
+            UUID performedByUserId,
+            StockMovementType movementType,
+            BigDecimal signedDelta,
+            String finalReason
+    ) {
+        BigDecimal balanceBefore = lockedItem.getCurrentQuantity().setScale(3, RoundingMode.UNNECESSARY);
+        BigDecimal balanceAfter = balanceBefore.add(signedDelta).setScale(3, RoundingMode.UNNECESSARY);
+
+        if (balanceAfter.abs().compareTo(MAX_MAGNITUDE) > 0) {
+            throw new BusinessRuleException("O saldo resultante excede o limite numérico suportado");
+        }
+
+        lockedItem.applyBalance(balanceAfter);
+        stockItemRepository.saveAndFlush(lockedItem);
+
+        StockMovement movement = StockMovement.builder()
+                .stockPoolId(stockPoolId)
+                .stockItemId(lockedItem.getId())
+                .storeId(validatedStoreId)
+                .orderId(orderId)
+                .performedByUserId(performedByUserId)
+                .stockItemNameSnapshot(lockedItem.getName())
+                .unitOfMeasureSnapshot(lockedItem.getUnitOfMeasure())
+                .movementType(movementType)
+                .quantityDelta(signedDelta)
+                .balanceBefore(balanceBefore)
+                .balanceAfter(balanceAfter)
+                .reason(finalReason)
+                .build();
+
+        return stockMovementRepository.save(movement);
     }
 
     private BigDecimal validatePackagingInputs(
@@ -234,8 +329,9 @@ public class StockMovementService {
     }
 
     private UUID validateStoreAssociation(UUID stockPoolId, UUID storeId, StockMovementType movementType) {
-        if (movementType == StockMovementType.SALE_DEDUCTION && storeId == null) {
-            throw new BusinessRuleException("A loja é obrigatória para movimentações de baixa por venda");
+        if ((movementType == StockMovementType.SALE_DEDUCTION || movementType == StockMovementType.COURTESY)
+                && storeId == null) {
+            throw new BusinessRuleException("A loja é obrigatória para movimentações de baixa por venda ou cortesia");
         }
         if (storeId == null) {
             return null;
@@ -251,7 +347,7 @@ public class StockMovementService {
 
     private BigDecimal resolveSignedDelta(StockMovementType movementType, BigDecimal rawQuantity) {
         if (rawQuantity == null) {
-            throw new IllegalArgumentException("A quantidade da movimentação é obrigatória");
+            throw new BusinessRuleException("A quantidade da movimentação é obrigatória");
         }
         if (rawQuantity.stripTrailingZeros().scale() > 3) {
             throw new BusinessRuleException("A quantidade aceita no máximo 3 casas decimais");
@@ -272,9 +368,9 @@ public class StockMovementService {
                 }
                 yield scaled;
             }
-            case SALE_DEDUCTION, WASTE_OR_LOSS -> {
+            case SALE_DEDUCTION, WASTE_OR_LOSS, COURTESY -> {
                 if (scaled.compareTo(BigDecimal.ZERO) < 0) {
-                    throw new BusinessRuleException("Informe um valor positivo para saídas ou perdas de estoque");
+                    throw new BusinessRuleException("Informe um valor positivo para saídas, perdas ou cortesias de estoque");
                 }
                 yield scaled.negate();
             }
@@ -284,7 +380,7 @@ public class StockMovementService {
 
     private String sanitizeRequiredReason(String rawReason) {
         if (rawReason == null || rawReason.isBlank()) {
-            throw new IllegalArgumentException("O motivo da movimentação é obrigatório");
+            throw new BusinessRuleException("O motivo da movimentação é obrigatório");
         }
         return rawReason.trim();
     }

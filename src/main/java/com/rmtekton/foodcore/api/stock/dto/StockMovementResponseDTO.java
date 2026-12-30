@@ -17,6 +17,7 @@ public class StockMovementResponseDTO {
     private final UUID stockPoolId;
     private final UUID stockItemId;
     private final UUID storeId;
+    private final UUID orderId;
     private final UUID performedByUserId;
     private final String stockItemNameSnapshot;
     private final StockUnitOfMeasure unitOfMeasureSnapshot;

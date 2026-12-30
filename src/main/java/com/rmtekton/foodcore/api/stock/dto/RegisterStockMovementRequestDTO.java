@@ -25,7 +25,7 @@ import java.util.UUID;
 @AllArgsConstructor
 public class RegisterStockMovementRequestDTO {
 
-    @Schema(description = "Tipo da movimentação (RESTOCK, SALE_DEDUCTION, WASTE_OR_LOSS, INVENTORY_ADJUSTMENT)", example = "RESTOCK")
+    @Schema(description = "Tipo da movimentação (RESTOCK, SALE_DEDUCTION, WASTE_OR_LOSS, INVENTORY_ADJUSTMENT, COURTESY)", example = "RESTOCK")
     @NotBlank(message = "O tipo de movimentação é obrigatório")
     @Pattern(regexp = "^[^<>]*$", message = "Caracteres inválidos detectados")
     private String movementType;

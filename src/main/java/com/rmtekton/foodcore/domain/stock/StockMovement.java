@@ -1,5 +1,6 @@
 package com.rmtekton.foodcore.domain.stock;
 
+import com.rmtekton.foodcore.infrastructure.config.TimeConfig;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -17,7 +18,6 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 
 @Entity
@@ -41,6 +41,9 @@ public class StockMovement {
 
     @Column(name = "store_id", updatable = false)
     private UUID storeId;
+
+    @Column(name = "order_id", updatable = false)
+    private UUID orderId;
 
     @Column(name = "performed_by_user_id", nullable = false, updatable = false)
     private UUID performedByUserId;
@@ -73,6 +76,6 @@ public class StockMovement {
 
     @PrePersist
     void onCreate() {
-        this.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.createdAt = OffsetDateTime.now(TimeConfig.BUSINESS_ZONE_ID);
     }
 }

@@ -5,6 +5,7 @@ import com.rmtekton.foodcore.domain.exception.ConflictException;
 import com.rmtekton.foodcore.domain.exception.InvalidCredentialsException;
 import com.rmtekton.foodcore.domain.exception.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -15,12 +16,14 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.stream.Stream;
 
 @Slf4j
 @RestControllerAdvice
+@RequiredArgsConstructor
 public class GlobalExceptionHandler {
 
     private static final String DEFAULT_NOT_FOUND_MESSAGE = "O recurso solicitado não foi encontrado";
@@ -28,11 +31,14 @@ public class GlobalExceptionHandler {
     private static final String DEFAULT_BUSINESS_RULE_MESSAGE = "Uma regra de negócio foi violada";
     private static final String DEFAULT_INVALID_CREDENTIALS_MESSAGE = "E-mail ou senha inválidos";
     private static final String DEFAULT_ACCESS_DENIED_MESSAGE = "Acesso negado. Você não tem permissão para realizar esta operação.";
+    private static final String DEFAULT_ILLEGAL_ARGUMENT_MESSAGE = "Um ou mais dados informados são inválidos";
     private static final String DEFAULT_FIELD_ERROR_MESSAGE = "Valor inválido";
     private static final String DEFAULT_GLOBAL_ERROR_MESSAGE = "Corpo da requisição inválido";
     private static final String UNKNOWN_FIELD = "desconhecido";
     private static final String GLOBAL_REQUEST_FIELD = "requisicao";
     private static final String UNKNOWN_PATH = "N/A";
+
+    private final Clock clock;
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponseDTO> handleResourceNotFound(
@@ -77,6 +83,14 @@ public class GlobalExceptionHandler {
                 request,
                 null
         );
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ErrorResponseDTO> handleIllegalArgument(
+            IllegalArgumentException ex,
+            HttpServletRequest request) {
+        String safeMessage = sanitizeMessage(ex.getMessage(), DEFAULT_ILLEGAL_ARGUMENT_MESSAGE);
+        return buildResponse(HttpStatus.BAD_REQUEST, "Requisição inválida", safeMessage, request, null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -166,7 +180,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request,
             List<FieldErrorDTO> fields) {
         ErrorResponseDTO body = ErrorResponseDTO.builder()
-                .timestamp(OffsetDateTime.now())
+                .timestamp(OffsetDateTime.now(clock))
                 .status(status.value())
                 .error(error)
                 .message(message)

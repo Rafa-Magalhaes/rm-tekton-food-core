@@ -1,5 +1,6 @@
 package com.rmtekton.foodcore.domain.store;
 
+import com.rmtekton.foodcore.domain.exception.BusinessRuleException;
 import com.rmtekton.foodcore.domain.exception.ConflictException;
 import com.rmtekton.foodcore.domain.exception.ResourceNotFoundException;
 import com.rmtekton.foodcore.domain.stock.StockPool;
@@ -26,8 +27,14 @@ public class StoreService {
 
     @Transactional
     public Store create(String rawName, String rawCode, UUID stockPoolId) {
+        return create(rawName, rawCode, stockPoolId, null);
+    }
+
+    @Transactional
+    public Store create(String rawName, String rawCode, UUID stockPoolId, String rawIfoodStoreUrl) {
         String sanitizedName = sanitizeRequiredText(rawName, "O nome da loja é obrigatório");
         String normalizedCode = normalizeCode(rawCode);
+        String sanitizedIfoodStoreUrl = sanitizeOptionalUrl(rawIfoodStoreUrl);
         if (stockPoolId == null) {
             throw new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE);
         }
@@ -42,6 +49,7 @@ public class StoreService {
         Store store = Store.builder()
                 .name(sanitizedName)
                 .code(normalizedCode)
+                .ifoodStoreUrl(sanitizedIfoodStoreUrl)
                 .stockPool(activePool)
                 .active(true)
                 .build();
@@ -72,29 +80,41 @@ public class StoreService {
 
     @Transactional
     public Store update(UUID storeId, String rawName, String rawCode, UUID stockPoolId) {
+        return update(storeId, rawName, rawCode, stockPoolId, null);
+    }
+
+    @Transactional
+    public Store update(
+            UUID storeId,
+            String rawName,
+            String rawCode,
+            UUID stockPoolId,
+            String rawIfoodStoreUrl
+    ) {
         if (storeId == null) {
             throw new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE);
         }
         String sanitizedName = sanitizeRequiredText(rawName, "O nome da loja é obrigatório");
         String normalizedCode = normalizeCode(rawCode);
+        String sanitizedIfoodStoreUrl = sanitizeOptionalUrl(rawIfoodStoreUrl);
         if (stockPoolId == null) {
             throw new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE);
         }
 
-        Store store = storeRepository.findByIdAndActiveTrue(storeId)
+        Store lockedStore = storeRepository.findByIdAndActiveTrueForUpdate(storeId)
                 .orElseThrow(() -> new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE));
 
         StockPool targetPool = stockPoolRepository.findByIdAndActiveTrueForUpdate(stockPoolId)
                 .orElseThrow(() -> new ResourceNotFoundException(POOL_NOT_FOUND_MESSAGE));
 
-        if (storeRepository.existsAnotherActiveByCode(normalizedCode, store.getId())) {
+        if (storeRepository.existsAnotherActiveByCode(normalizedCode, lockedStore.getId())) {
             throw new ConflictException(STORE_CODE_CONFLICT_MESSAGE);
         }
 
-        store.updateDetails(sanitizedName, normalizedCode, targetPool);
+        lockedStore.updateDetails(sanitizedName, normalizedCode, targetPool, sanitizedIfoodStoreUrl);
 
         try {
-            return storeRepository.saveAndFlush(store);
+            return storeRepository.saveAndFlush(lockedStore);
         } catch (DataIntegrityViolationException ex) {
             throw new ConflictException(STORE_CODE_CONFLICT_MESSAGE);
         }
@@ -102,22 +122,38 @@ public class StoreService {
 
     @Transactional
     public void deactivate(UUID storeId) {
-        Store activeStore = findActiveById(storeId);
-        activeStore.deactivate();
-        storeRepository.save(activeStore);
+        if (storeId == null) {
+            throw new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE);
+        }
+        Store lockedStore = storeRepository.findByIdAndActiveTrueForUpdate(storeId)
+                .orElseThrow(() -> new ResourceNotFoundException(STORE_NOT_FOUND_MESSAGE));
+        lockedStore.deactivate();
+        storeRepository.save(lockedStore);
     }
 
     private String sanitizeRequiredText(String rawValue, String errorMessage) {
         if (rawValue == null || rawValue.isBlank()) {
-            throw new IllegalArgumentException(errorMessage);
+            throw new BusinessRuleException(errorMessage);
         }
         return rawValue.trim();
     }
 
     private String normalizeCode(String rawCode) {
         if (rawCode == null || rawCode.isBlank()) {
-            throw new IllegalArgumentException("O código da loja é obrigatório");
+            throw new BusinessRuleException("O código da loja é obrigatório");
         }
         return rawCode.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private String sanitizeOptionalUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return null;
+        }
+        String trimmed = rawUrl.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            throw new BusinessRuleException("A URL da loja no iFood deve iniciar com http:// ou https://");
+        }
+        return trimmed;
     }
 }
