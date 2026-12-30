@@ -13,6 +13,7 @@ public class StoreConverter {
                 .stockPoolId(store.getStockPoolId())
                 .name(store.getName())
                 .code(store.getCode())
+                .ifoodStoreUrl(store.getIfoodStoreUrl())
                 .active(store.isActive())
                 .createdAt(store.getCreatedAt())
                 .updatedAt(store.getUpdatedAt())

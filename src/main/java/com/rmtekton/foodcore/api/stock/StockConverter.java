@@ -51,6 +51,7 @@ public class StockConverter {
                 .stockPoolId(movement.getStockPoolId())
                 .stockItemId(movement.getStockItemId())
                 .storeId(movement.getStoreId())
+                .orderId(movement.getOrderId())
                 .performedByUserId(movement.getPerformedByUserId())
                 .stockItemNameSnapshot(movement.getStockItemNameSnapshot())
                 .unitOfMeasureSnapshot(movement.getUnitOfMeasureSnapshot())
@@ -82,7 +83,7 @@ public class StockConverter {
             return StockMovementType.valueOf(rawType.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new BusinessRuleException(
-                    "Tipo de movimentação inválido. Valores aceitos: RESTOCK, SALE_DEDUCTION, WASTE_OR_LOSS, INVENTORY_ADJUSTMENT"
+                    "Tipo de movimentação inválido. Valores aceitos: RESTOCK, SALE_DEDUCTION, WASTE_OR_LOSS, INVENTORY_ADJUSTMENT, COURTESY"
             );
         }
     }

@@ -12,4 +12,6 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
     List<StockMovement> findAllByStockPoolIdOrderByCreatedAtDesc(UUID stockPoolId);
 
     List<StockMovement> findAllByStockPoolIdAndStoreIdOrderByCreatedAtDesc(UUID stockPoolId, UUID storeId);
+
+    List<StockMovement> findAllByOrderIdOrderByCreatedAtAsc(UUID orderId);
 }

@@ -14,6 +14,7 @@ public class StoreResponseDTO {
     private final UUID stockPoolId;
     private final String name;
     private final String code;
+    private final String ifoodStoreUrl;
     private final boolean active;
     private final OffsetDateTime createdAt;
     private final OffsetDateTime updatedAt;

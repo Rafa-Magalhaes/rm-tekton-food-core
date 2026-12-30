@@ -59,3 +59,5 @@ app:
     auth-requests-per-minute: ${RATE_LIMIT_AUTH_RPM:5}
     write-requests-per-minute: ${RATE_LIMIT_WRITE_RPM:30}
     read-requests-per-minute: ${RATE_LIMIT_READ_RPM:100}
+  payment-webhook:
+    token: ${PAYMENT_WEBHOOK_TOKEN:}

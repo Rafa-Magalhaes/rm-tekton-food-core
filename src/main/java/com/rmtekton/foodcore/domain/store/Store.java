@@ -1,6 +1,7 @@
 package com.rmtekton.foodcore.domain.store;
 
 import com.rmtekton.foodcore.domain.stock.StockPool;
+import com.rmtekton.foodcore.infrastructure.config.TimeConfig;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -19,7 +20,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 
 @Entity
@@ -48,6 +48,9 @@ public class Store {
     @Column(name = "code", nullable = false, length = 50)
     private String code;
 
+    @Column(name = "ifood_store_url", length = 500)
+    private String ifoodStoreUrl;
+
     @Builder.Default
     @Column(name = "active", nullable = false)
     private boolean active = true;
@@ -60,14 +63,14 @@ public class Store {
 
     @PrePersist
     void onCreate() {
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime now = OffsetDateTime.now(TimeConfig.BUSINESS_ZONE_ID);
         this.createdAt = now;
         this.updatedAt = now;
     }
 
     @PreUpdate
     void onUpdate() {
-        this.updatedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.updatedAt = OffsetDateTime.now(TimeConfig.BUSINESS_ZONE_ID);
     }
 
     public UUID getStockPoolId() {
@@ -77,10 +80,15 @@ public class Store {
     }
 
     public void updateDetails(String name, String code, StockPool stockPool) {
+        updateDetails(name, code, stockPool, this.ifoodStoreUrl);
+    }
+
+    public void updateDetails(String name, String code, StockPool stockPool, String ifoodStoreUrl) {
         this.name = name;
         this.code = code;
         this.stockPool = stockPool;
         this.stockPoolId = stockPool != null ? stockPool.getId() : null;
+        this.ifoodStoreUrl = ifoodStoreUrl;
     }
 
     public void deactivate() {

@@ -36,9 +36,14 @@ public class StoreController {
     private final StoreConverter storeConverter;
 
     @PostMapping
-    @Operation(summary = "Cadastrar loja", description = "Cria uma loja/marca ativa vinculada a um StockPool ativo (exclusivo ADMIN).")
+    @Operation(summary = "Cadastrar loja", description = "Cria uma loja/marca ativa vinculada a um StockPool ativo e link opcional do iFood (exclusivo ADMIN).")
     public ResponseEntity<StoreResponseDTO> create(@Valid @RequestBody CreateStoreRequestDTO request) {
-        Store created = storeService.create(request.getName(), request.getCode(), request.getStockPoolId());
+        Store created = storeService.create(
+                request.getName(),
+                request.getCode(),
+                request.getStockPoolId(),
+                request.getIfoodStoreUrl()
+        );
         return ResponseEntity.status(HttpStatus.CREATED).body(storeConverter.toResponse(created));
     }
 
@@ -59,12 +64,18 @@ public class StoreController {
     }
 
     @PatchMapping("/{storeId}")
-    @Operation(summary = "Atualizar loja", description = "Atualiza dados cadastrais e vínculo de StockPool de uma loja ativa (exclusivo ADMIN).")
+    @Operation(summary = "Atualizar loja", description = "Atualiza dados cadastrais, link do iFood e vínculo de StockPool de uma loja ativa (exclusivo ADMIN).")
     public ResponseEntity<StoreResponseDTO> update(
             @PathVariable UUID storeId,
             @Valid @RequestBody UpdateStoreRequestDTO request
     ) {
-        Store updated = storeService.update(storeId, request.getName(), request.getCode(), request.getStockPoolId());
+        Store updated = storeService.update(
+                storeId,
+                request.getName(),
+                request.getCode(),
+                request.getStockPoolId(),
+                request.getIfoodStoreUrl()
+        );
         return ResponseEntity.ok(storeConverter.toResponse(updated));
     }
 

@@ -14,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/users")
 @RequiredArgsConstructor
-@Tag(name = "Usuários", description = "Cadastro e gestão da conta do usuário autenticado")
+@Tag(name = "Usuários", description = "Cadastro administrativo de operadores (exclusivo ADMIN) e gestão da conta autenticada")
 public class UserController {
 
     private final UserService userService;
@@ -32,7 +33,11 @@ public class UserController {
     private final AuthCookieFactory authCookieFactory;
 
     @PostMapping
-    @Operation(summary = "Cadastrar novo usuário", description = "Cria uma nova conta de usuário com senha protegida via Argon2id + Pepper")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(
+            summary = "Cadastrar novo operador (exclusivo ADMIN)",
+            description = "Cria uma nova conta interna com perfil USER e senha protegida via Argon2id + Pepper. Acesso restrito a administradores."
+    )
     public ResponseEntity<UserResponseDTO> register(@Valid @RequestBody UserRegistrationRequestDTO request) {
         User createdUser = userService.register(request.getName(), request.getEmail(), request.getPassword());
         return ResponseEntity.status(HttpStatus.CREATED)

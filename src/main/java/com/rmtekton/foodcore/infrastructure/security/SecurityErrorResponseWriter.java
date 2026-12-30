@@ -2,18 +2,23 @@ package com.rmtekton.foodcore.infrastructure.security;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 
 @Component
+@RequiredArgsConstructor
 public class SecurityErrorResponseWriter {
 
     private static final String UNKNOWN_PATH = "N/A";
+
+    private final Clock clock;
 
     public void writeError(
             HttpServletRequest request,
@@ -30,7 +35,7 @@ public class SecurityErrorResponseWriter {
                 : request.getRequestURI();
 
         String json = "{"
-                + "\"timestamp\":\"" + escapeJson(OffsetDateTime.now().toString()) + "\","
+                + "\"timestamp\":\"" + escapeJson(OffsetDateTime.now(clock).toString()) + "\","
                 + "\"status\":" + status.value() + ","
                 + "\"error\":\"" + escapeJson(error) + "\","
                 + "\"message\":\"" + escapeJson(message) + "\","
